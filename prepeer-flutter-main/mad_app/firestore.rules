@@ -1,0 +1,54 @@
+rules_version = '2';
+
+// PrePeer Firestore rules.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return signedIn() && (
+        request.auth.token.email == 'admin@prepeer.app'
+        || (exists(/databases/$(database)/documents/users/$(request.auth.uid))
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin')
+      );
+    }
+
+    // users/{uid}: one profile per account.
+    match /users/{uid} {
+      allow read: if (signedIn() && request.auth.uid == uid) || isAdmin();
+
+      // A new account can only create itself as a student, except the hardcoded admin email.
+      allow create: if signedIn() && request.auth.uid == uid && (
+        request.resource.data.role == 'student'
+        || (request.auth.token.email == 'admin@prepeer.app' && request.resource.data.role == 'admin')
+      );
+
+      // Users edit their own profile, but cannot make themselves admin or
+      // approve themselves as a mentor. Admins can change anything.
+      allow update: if isAdmin() || (
+        signedIn() && request.auth.uid == uid
+        && request.resource.data.role == resource.data.role
+        && (request.resource.data.mentorStatus == resource.data.mentorStatus
+            || request.resource.data.mentorStatus in ['none', 'pending'])
+      );
+
+      // Demo records (isDemo == true) are protected from deletion.
+      allow delete: if ((signedIn() && request.auth.uid == uid) || isAdmin())
+        && resource.data.isDemo != true;
+    }
+
+    // mentorApplications/{id}: course + grade + CGPA + bio + proof sent for admin approval.
+    match /mentorApplications/{id} {
+      allow create: if signedIn()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.isDemo != true;
+      allow read: if isAdmin() || (signedIn() && resource.data.uid == request.auth.uid);
+      allow update: if isAdmin();
+      allow delete: if isAdmin() && resource.data.isDemo != true;
+    }
+  }
+}

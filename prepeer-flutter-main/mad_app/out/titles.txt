@@ -1,0 +1,92 @@
+1 · Splash
+2 · Onboarding
+3 · Sign up (Start as)
+Student · Sign up step 2 (Student)
+Mentor · Sign up step 2 (Mentor)
+5 · Verify email
+Link expired
+4 · Log in
+Log in (error)
+6 · Forgot password
+Check your email
+Set new password
+Password updated
+No internet
+Something went wrong
+Session expired
+Student · 7 Home
+Student · Notifications
+Student · 8 Search results
+Student · Filters
+Student · Search (no results)
+Student · 9 Course detail
+Student · Tutor profile
+Student · Tutor profile (unverified)
+Student · 10 Booking request
+Student · Request sent
+Student · 11 Bookings (Upcoming)
+Student · Bookings (Pending)
+Student · Bookings (Past)
+Student · Booking details
+Student · Reschedule request
+Student · Cancel session
+Student · Did the session happen?
+Student · Session notes
+Student · 12 Chats
+Student · Chats (empty)
+Student · 13 Chat
+Student · Chat menu
+Student · Report user
+Student · Block user
+Student · 14 Write a review
+Student · Student profile
+Student · Switch to Mentor mode
+Student · Become a mentor
+Student settings · Settings
+Student settings · Edit profile
+Student settings · Change password
+Student settings · Notification settings
+Student settings · Open app in
+Student settings · Blocked users
+Student settings · Report a problem
+Student settings · Help and FAQ
+Student settings · Terms and privacy
+Student settings · Delete account
+Student settings · Log out
+Mentor · Add course
+Mentor · Approval pending
+Mentor · Approved
+Mentor · Not approved
+Mentor · 16 Tutor dashboard
+Mentor · Dashboard (new mentor)
+Mentor · Request details
+Mentor · Request (time clash)
+Mentor · Decline request
+Mentor · 11 Bookings (Upcoming)
+Mentor · Bookings (Pending)
+Mentor · Bookings (Past)
+Mentor · Booking details
+Mentor · Meeting link
+Mentor · Mark as completed
+Mentor · Time change request
+Mentor · Cancel session
+Mentor · 12 Chats
+Mentor · 13 Chat
+Mentor · My reviews
+Mentor · 15 My profile
+Mentor · Switch to Student mode
+Mentor · My courses
+Mentor · Edit course
+Mentor · Availability
+Mentor · Add a slot
+Mentor · Notifications
+Mentor · Session notes (Past)
+Mentor settings · Settings
+Mentor settings · Edit profile
+Mentor settings · Notification settings
+Admin · Mentor approvals
+Admin · Review application
+Admin · Reject reason
+Admin · Reports
+Admin · Report details
+Admin · Users (placeholder)
