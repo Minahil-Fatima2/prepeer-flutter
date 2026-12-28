@@ -1,5 +1,7 @@
 import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
+import 'data/live_sync.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'auth/auth_service.dart';
@@ -8,13 +10,22 @@ import 'firebase_options.dart';
 import 'screens/dashboard_screen.dart';
 import 'screens/login_screen.dart';
 import 'screens/signup_screen.dart';
+import 'services/fcm_service.dart';
+import 'services/notification_router.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+  FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
   Get.put(AppController(), permanent: true);
+  FcmService.instance.onNotificationTap = NotificationRouter.open;
+  await FcmService.instance.initialize();
+  LiveSync.report = (m) => _messenger.currentState
+      ?.showSnackBar(SnackBar(content: Text(m)));
   runApp(const PrePeerApp());
 }
+
+final _messenger = GlobalKey<ScaffoldMessengerState>();
 
 class PrePeerApp extends StatelessWidget {
   const PrePeerApp({super.key});
@@ -22,6 +33,7 @@ class PrePeerApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return GetMaterialApp(
+      scaffoldMessengerKey: _messenger,
       title: 'PrePeer',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
@@ -31,6 +43,11 @@ class PrePeerApp extends StatelessWidget {
           seedColor: const Color(0xFF1e3a8a),
           brightness: Brightness.dark,
         ),
+      ),
+      // Very large phone font settings broke labels apart, so cap the scaling.
+      builder: (context, child) => MediaQuery.withClampedTextScaling(
+        maxScaleFactor: 1.15,
+        child: child!,
       ),
       home: const PrePeerFlow(),
     );

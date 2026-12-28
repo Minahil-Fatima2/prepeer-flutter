@@ -115,7 +115,8 @@ class MentorVerificationService {
 
   /// Uploads the transcript/result image to Cloudinary using an unsigned preset
   /// and returns its `secure_url`.
-  Future<UploadedProofResult> uploadProof(PickedProofFile file) async {
+  Future<UploadedProofResult> uploadProof(PickedProofFile file,
+      {String folder = 'mentor_proofs'}) async {
     if (!CloudinaryConfig.isConfigured) {
       throw const AuthFailure(
         'Cloudinary is not configured. Set CLOUDINARY_CLOUD_NAME & '
@@ -126,7 +127,7 @@ class MentorVerificationService {
     final uid = FirebaseAuth.instance.currentUser?.uid ?? 'anonymous';
     final req = http.MultipartRequest('POST', CloudinaryConfig.imageUploadUri)
       ..fields['upload_preset'] = CloudinaryConfig.uploadPreset
-      ..fields['folder'] = 'prepeer/mentor_proofs/$uid'
+      ..fields['folder'] = 'prepeer/$folder/$uid'
       ..files.add(
         http.MultipartFile.fromBytes(
           'file',

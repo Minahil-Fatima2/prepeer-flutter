@@ -16,7 +16,6 @@ class RequestDetailsScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final store = MentorStore.I;
     final clash = clashWith ?? store.clashFor(booking);
-    final code = store.codeFor(booking.course);
     return PpScreen(
       backTitle: 'Request',
       fixedBottom: btnRow([
@@ -66,8 +65,6 @@ class RequestDetailsScreen extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              if (code.isNotEmpty) CodeChip(code),
-              const SizedBox(height: 8),
               Text(booking.course, style: Pp.t(24, w: FontWeight.w700, h: 1.2)),
               const SizedBox(height: 8),
               InfoRow('Date', booking.dateLine),

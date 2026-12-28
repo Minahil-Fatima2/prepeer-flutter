@@ -29,4 +29,8 @@ class CloudinaryConfig {
 
   static Uri get imageUploadUri =>
       Uri.parse('https://api.cloudinary.com/v1_1/$cloudName/image/upload');
+
+  /// Upload endpoint for `image`, `video`, or `raw` (e.g. PDF) resources.
+  static Uri uploadUriFor(String resourceType) =>
+      Uri.parse('https://api.cloudinary.com/v1_1/$cloudName/$resourceType/upload');
 }

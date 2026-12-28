@@ -1,4 +1,6 @@
+import '../shared/report_screens.dart';
 import 'package:flutter/material.dart';
+import '../data/live_sync.dart';
 
 import '../data/student_data.dart';
 import '../auth/auth_service.dart';
@@ -6,6 +8,7 @@ import '../mentor/mentor_data.dart';
 import '../mentor/mentor_profile.dart' show initialsOf;
 import '../shared/settings_shared.dart';
 import '../ui/pp.dart';
+import '../widgets/program_picker_field.dart';
 
 /// Bump this to refresh the Profile tab after editing the profile.
 final ValueNotifier<int> studentProfileTick = ValueNotifier<int>(0);
@@ -67,8 +70,10 @@ class _StudentSettingsScreenState extends State<StudentSettingsScreen> {
         settingsGroup('PRIVACY AND SAFETY', [
           settingsRow('Blocked users', onTap: () => _go(const StudentBlockedScreen())),
           settingsRow('Report a problem', onTap: () => _go(const ReportProblemScreen())),
+          settingsRow('My reports', onTap: () => _go(const MyReportsScreen())),
         ]),
         settingsGroup('ABOUT', [
+          settingsRow('About PrePeer', onTap: () => _go(const AboutScreen())),
           settingsRow('Help and FAQ', onTap: () => _go(const HelpFaqScreen())),
           settingsRow('Terms and privacy', onTap: () => _go(const TermsScreen())),
         ]),
@@ -89,7 +94,7 @@ class StudentEditProfileScreen extends StatefulWidget {
 
 class _StudentEditProfileScreenState extends State<StudentEditProfileScreen> {
   late final _name = TextEditingController(text: StudentStore.I.name);
-  late String _dept = StudentStore.I.dept;
+  late final _deptCtrl = TextEditingController(text: StudentStore.I.dept);
   late String _sem = StudentStore.I.semester;
 
   static const _sems = ['1', '2', '3', '4', '5', '6', '7', '8'];
@@ -103,6 +108,7 @@ class _StudentEditProfileScreenState extends State<StudentEditProfileScreen> {
   @override
   void dispose() {
     _name.dispose();
+    _deptCtrl.dispose();
     super.dispose();
   }
 
@@ -128,19 +134,30 @@ class _StudentEditProfileScreenState extends State<StudentEditProfileScreen> {
 
   Future<void> _save() async {
     final n = _name.text.trim();
+    final dept = _deptCtrl.text.trim();
     if (n.length < 3) {
       ppSnack(context, 'Enter your full name.');
       return;
     }
+    if (dept.isEmpty) {
+      ppSnack(context, 'Select or enter your program / department.');
+      return;
+    }
     try {
       await AuthService.instance.updateProfile(
-          userId: widget.user.id, name: n, dept: _dept, semester: _sem);
+          userId: widget.user.id, name: n, dept: dept, semester: _sem);
     } catch (_) {}
     final s = StudentStore.I;
     s.name = n;
-    s.dept = _dept;
+    s.dept = dept;
     s.semester = _sem;
     MentorStore.I.name = n;
+    if (s.live) {
+      MentorStore.I.department = dept;
+      MentorStore.I.semester = _sem;
+      MentorStore.I.touchProfile();
+      LiveSync.I.saveProfile();
+    }
     studentProfileTick.value++;
     if (!mounted) return;
     ppSnack(context, 'Profile saved.');
@@ -170,14 +187,7 @@ class _StudentEditProfileScreenState extends State<StudentEditProfileScreen> {
           padding: const EdgeInsets.only(left: 2, bottom: 12),
           child: Text("Your email can't be changed.", style: Pp.t(12.5, c: Pp.muted)),
         ),
-        PpField(
-          label: 'Department',
-          text: _dept,
-          readOnly: true,
-          suffix: arrow,
-          onTap: () => _pick('Department', StudentStore.departments, _dept,
-                  (v) => setState(() => _dept = v)),
-        ),
+        ProgramPickerField(controller: _deptCtrl),
         PpField(
           label: 'Semester',
           text: _sem,

@@ -1,4 +1,7 @@
+import '../shared/report_screens.dart';
 import 'package:flutter/material.dart';
+import '../data/when.dart';
+import 'mentor_availability.dart' show fmtTime;
 
 import '../ui/pp.dart';
 import 'mentor_chat.dart';
@@ -70,8 +73,8 @@ class _MentorBookingsTabState extends State<MentorBookingsTab> {
             cards.add(_BookingCard(
               course: b.course,
               line: b.line,
-              chipText: 'Accepted',
-              chipKind: ChipKind.green,
+              chipText: b.awaitingStudent ? 'New time sent' : 'Accepted',
+              chipKind: b.awaitingStudent ? ChipKind.blue : ChipKind.green,
               onTap: () => _open(b),
               buttons: [
                 OutBtn('Message', kind: OutKind.blue, onTap: () => openChatFor(context, b)),
@@ -165,6 +168,13 @@ class _MentorBookingsTabState extends State<MentorBookingsTab> {
                   chipText: 'Student cancelled',
                   chipKind: ChipKind.grey,
                 ));
+              case BStatus.noShow:
+                cards.add(_BookingCard(
+                  course: b.course,
+                  line: '${b.student} · ${b.date}',
+                  chipText: 'No-show',
+                  chipKind: ChipKind.grey,
+                ));
               case BStatus.mentorCancelled:
                 cards.add(_BookingCard(
                   course: b.course,
@@ -193,9 +203,15 @@ class _MentorBookingsTabState extends State<MentorBookingsTab> {
     );
   }
 
-  Widget _empty(String t) => Padding(
-        padding: const EdgeInsets.only(top: 40),
-        child: Center(child: Text(t, style: Pp.t(15, c: Pp.muted))),
+  Widget _empty(String t) => PpEmpty(
+        top: 50,
+        icon: Icons.event_note_outlined,
+        title: t,
+        text: switch (_seg) {
+          0 => 'Sessions you accept show up here.',
+          1 => 'New requests from students wait here for your reply.',
+          _ => 'Completed, declined and cancelled sessions appear here.',
+        },
       );
 
   void _open(MBooking b) => Navigator.push(
@@ -258,7 +274,7 @@ class _MentorBookingDetailsState extends State<MentorBookingDetails> {
           })),
           const SizedBox(height: 10),
           fullW(OutBtn("Student didn't show up", kind: OutKind.red, height: 52, onTap: () {
-            b.status = BStatus.completed;
+            b.status = MentorStore.I.live ? BStatus.noShow : BStatus.completed;
             b.ended = false;
             MentorStore.I.touchBookings();
             Navigator.pop(ctx);
@@ -326,9 +342,19 @@ class _MentorBookingDetailsState extends State<MentorBookingDetails> {
     const mo = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     final h12 = t.hourOfPeriod == 0 ? 12 : t.hourOfPeriod;
     final mm = t.minute.toString().padLeft(2, '0');
-    b.date = '${wd[d.weekday - 1]}, ${d.day} ${mo[d.month - 1]}';
-    b.year = '${d.year}';
-    b.time = '$h12:$mm ${t.period == DayPeriod.am ? 'AM' : 'PM'}';
+    final date = '${wd[d.weekday - 1]}, ${d.day} ${mo[d.month - 1]}';
+    final time = '$h12:$mm ${t.period == DayPeriod.am ? 'AM' : 'PM'}';
+    if (MentorStore.I.live) {
+      // The student has to agree before the time changes.
+      b.proposedDate = date;
+      b.proposedYear = '${d.year}';
+      b.proposedTime = time;
+      b.awaitingStudent = true;
+    } else {
+      b.date = date;
+      b.year = '${d.year}';
+      b.time = time;
+    }
     b.timeChange = false;
     MentorStore.I.touchBookings();
     setState(() {});
@@ -336,11 +362,33 @@ class _MentorBookingDetailsState extends State<MentorBookingDetails> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ValueListenableBuilder<List<MBooking>>(
+        valueListenable: MentorStore.I.bookings,
+        builder: (context, _, _) => _details(context),
+      );
+
+  Widget _reportLink(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(top: 14),
+        child: Center(
+          child: GestureDetector(
+            onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                    builder: (_) => ReportPersonScreen(
+                        name: b.student,
+                        userId: b.studentId,
+                        session: '${b.course} · ${b.date}'))),
+            child: Text('Report ${b.student.split(' ').first}',
+                style: Pp.t(14, w: FontWeight.w600, c: Pp.muted)),
+          ),
+        ),
+      );
+
+  Widget _details(BuildContext context) {
     final hasLink = b.link != null;
     return PpScreen(
       backTitle: 'Booking',
-      fixedBottom: PrimaryBtn(
+      fixedBottom: b.status != BStatus.accepted && MentorStore.I.live ? null : PrimaryBtn(
         hasLink ? 'Mark as completed' : 'Add meeting link',
         onTap: () async {
           if (hasLink) {
@@ -387,6 +435,7 @@ class _MentorBookingDetailsState extends State<MentorBookingDetails> {
               InfoRow('Date', b.dateLine),
               InfoRow('Time', b.slot.isEmpty ? b.time : b.slot),
               InfoRow('Meeting link', hasLink ? b.link! : 'Not added yet',
+                  copyable: hasLink,
                   vColor: hasLink ? null : const Color(0xFF9A5A00)),
             ],
           ),
@@ -400,17 +449,20 @@ class _MentorBookingDetailsState extends State<MentorBookingDetails> {
                 b.status == BStatus.completed ? 'd' : 'n'),
           ]),
         ),
-        btnRow([
-          OutBtn('Message', kind: OutKind.blue, onTap: () => openChatFor(context, b)),
-          OutBtn('Reschedule', onTap: _reschedule),
-        ]),
-        const SizedBox(height: 14),
-        Center(
-          child: GestureDetector(
-            onTap: _cancelSheet,
-            child: Text('Cancel session', style: Pp.t(15, w: FontWeight.w600, c: Pp.red)),
+        if (b.status == BStatus.accepted || !MentorStore.I.live) ...[
+          btnRow([
+            OutBtn('Message', kind: OutKind.blue, onTap: () => openChatFor(context, b)),
+            OutBtn('Reschedule', onTap: _reschedule),
+          ]),
+          const SizedBox(height: 14),
+          Center(
+            child: GestureDetector(
+              onTap: _cancelSheet,
+              child: Text('Cancel session', style: Pp.t(15, w: FontWeight.w600, c: Pp.red)),
+            ),
           ),
-        ),
+        ],
+        _reportLink(context),
       ],
     );
   }
@@ -423,6 +475,7 @@ String _statusLabel(BStatus s) => switch (s) {
       BStatus.declined => 'Declined',
       BStatus.studentCancelled => 'Student cancelled',
       BStatus.mentorCancelled => 'You cancelled',
+      BStatus.noShow => 'No-show',
     };
 
 ChipKind _statusKind(BStatus s) => switch (s) {
@@ -493,6 +546,27 @@ class TimeChangeScreen extends StatelessWidget {
   const TimeChangeScreen({super.key, required this.booking});
 
   Future<void> _suggest(BuildContext context) async {
+    if (MentorStore.I.live) {
+      final now = DateTime.now();
+      final d = await showDatePicker(
+          context: context,
+          initialDate: now.add(const Duration(days: 1)),
+          firstDate: now,
+          lastDate: now.add(const Duration(days: 120)));
+      if (d == null || !context.mounted) return;
+      final t = await showTimePicker(
+          context: context, initialTime: const TimeOfDay(hour: 17, minute: 0));
+      if (t == null || !context.mounted) return;
+      booking.proposedDate = When.label(d);
+      booking.proposedYear = '${d.year}';
+      booking.proposedTime = fmtTime(t);
+      booking.awaitingStudent = true;
+      booking.timeChange = false;
+      MentorStore.I.touchBookings();
+      Navigator.pop(context);
+      ppSnack(context, 'Suggestion sent to ${booking.student}.');
+      return;
+    }
     final c = TextEditingController();
     final ok = await showDialog<bool>(
       context: context,
@@ -528,6 +602,7 @@ class TimeChangeScreen extends StatelessWidget {
         children: [
           btnRow([
             OutBtn('Accept new time', kind: OutKind.fill, height: 56, fontSize: 16, onTap: () {
+              b.year = b.proposedYear ?? b.year;
               b.date = b.proposedDate ?? b.date;
               b.time = b.proposedTime ?? b.time;
               b.slot = '';

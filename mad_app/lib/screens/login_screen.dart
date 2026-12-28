@@ -96,7 +96,12 @@ class _LoginScreenState extends State<LoginScreen> {
           _showMessage('Please verify your email first.');
           Navigator.push(
             context,
-            MaterialPageRoute(builder: (_) => VerifyEmailScreen(email: email)),
+            MaterialPageRoute(
+              builder: (_) => VerifyEmailScreen(
+                email: email,
+                initialEmailSent: false,
+              ),
+            ),
           );
           break;
         case LoginStatus.success:
@@ -140,12 +145,23 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   void _resendVerification() {
+    if (!AuthService.instance.isSignedIn) {
+      _showMessage(
+        'Enter your email and password and tap Log in to resend your verification email.',
+      );
+      return;
+    }
     final email = _emailCtrl.text.trim().isEmpty
         ? 'fa24-bcs-165@students.cuisahiwal.edu.pk'
         : _emailCtrl.text.trim();
     Navigator.push(
       context,
-      MaterialPageRoute(builder: (_) => VerifyEmailScreen(email: email)),
+      MaterialPageRoute(
+        builder: (_) => VerifyEmailScreen(
+          email: email,
+          initialEmailSent: false,
+        ),
+      ),
     );
   }
 

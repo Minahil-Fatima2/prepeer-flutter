@@ -1,3 +1,5 @@
+import '../mentor/mentor_availability.dart' show fmtTime;
+import '../data/when.dart';
 import 'package:flutter/material.dart';
 
 import '../data/student_data.dart';
@@ -37,41 +39,73 @@ class _BookingRequestScreenState extends State<BookingRequestScreen> {
     super.dispose();
   }
 
-  DateTime _tomorrow() {
+  DateTime _today() {
     final n = DateTime.now();
-    return DateTime(n.year, n.month, n.day).add(const Duration(days: 1));
+    return DateTime(n.year, n.month, n.day);
   }
 
-  /// First date from tomorrow that falls on the slot's weekday.
-  DateTime _nextDate(SSlot? s) {
-    var d = _tomorrow();
-    if (s == null) return d;
+  /// Is [x] bookable for slot [s]? Today counts while the slot still lies ahead.
+  bool _okDay(DateTime x, SSlot s) {
     final wd = _days.indexOf(s.day) + 1;
-    while (d.weekday != wd) {
+    if (x.weekday != wd) return false;
+    return !When.sameDay(x, DateTime.now()) || When.upcoming(x, s.from);
+  }
+
+  /// First date from today that fits the slot (same day is allowed).
+  DateTime _nextDate(SSlot? s) {
+    var d = _today();
+    if (s == null) return d;
+    for (var i = 0; i < 15 && !_okDay(d, s); i++) {
       d = d.add(const Duration(days: 1));
     }
     return d;
   }
 
+  /// Tutors who have not set weekly times can still be asked for any time.
+  bool get _anyTime => StudentStore.I.live && _free.isEmpty;
+  TimeOfDay _time = const TimeOfDay(hour: 16, minute: 0);
+
+  Future<void> _pickTime() async {
+    final t = await showTimePicker(context: context, initialTime: _time);
+    if (t != null) setState(() => _time = t);
+  }
+
+  Future<void> _pickAnyDate() async {
+    final first = _today();
+    final d = await showDatePicker(
+        context: context,
+        initialDate: _date.isBefore(first) ? first : _date,
+        firstDate: first,
+        lastDate: first.add(const Duration(days: 90)));
+    if (d != null) setState(() => _date = d);
+  }
+
   Future<void> _pickDate() async {
+    if (_anyTime) return _pickAnyDate();
     final s = _slot;
     if (s == null) return;
-    final wd = _days.indexOf(s.day) + 1;
-    final first = _tomorrow();
+    final first = _today();
     final d = await showDatePicker(
       context: context,
       initialDate: _date,
       firstDate: first,
       lastDate: first.add(const Duration(days: 90)),
-      selectableDayPredicate: (x) => x.weekday == wd,
+      selectableDayPredicate: (x) => _okDay(x, s),
     );
     if (d != null) setState(() => _date = d);
   }
 
   void _send() {
-    final s = _slot;
+    final s = _anyTime
+        ? SSlot(When.weekday(_date), fmtTime(_time),
+            StudentStore.addHours(fmtTime(_time), _hours))
+        : _slot;
     if (s == null) {
       ppSnack(context, 'This tutor has no free slot right now.');
+      return;
+    }
+    if (!When.upcoming(_date, s.from)) {
+      ppSnack(context, 'That time has already passed. Pick a later time.');
       return;
     }
     final b = StudentStore.I.request(
@@ -110,8 +144,20 @@ class _BookingRequestScreenState extends State<BookingRequestScreen> {
             ],
           ),
         ),
-        t2('Choose a slot', top: 6, bottom: 10),
-        if (_free.isEmpty)
+        t2(_anyTime ? 'Suggest a time' : 'Choose a slot', top: 6, bottom: 10),
+        if (_anyTime) ...[
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Text('This tutor has not set weekly times yet, so suggest one.',
+                style: Pp.t(13.5, c: Pp.muted)),
+          ),
+          PpField(
+            text: fmtTime(_time),
+            readOnly: true,
+            onTap: _pickTime,
+            suffix: const Icon(Icons.schedule_rounded, size: 18, color: Pp.muted),
+          ),
+        ] else if (_free.isEmpty)
           Text('No free slots right now.', style: Pp.t(14, c: Pp.muted))
         else
           Wrap(

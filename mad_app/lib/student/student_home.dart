@@ -1,9 +1,13 @@
+import '../shared/home_header.dart';
+import '../shared/report_screens.dart';
 import 'package:flutter/material.dart';
 
 import '../data/student_data.dart';
+import '../services/notification_router.dart';
 import '../ui/pp.dart';
 import 'student_course_tutor.dart';
 import 'student_nav.dart';
+import 'student_profile.dart' show showSwitchToMentorSheet;
 
 /// Student Home tab ("Find a senior").
 class StudentHomeTab extends StatefulWidget {
@@ -35,7 +39,7 @@ class _StudentHomeTabState extends State<StudentHomeTab> {
   }
 
   void _openCourse(SCourseInfo c) {
-    final offers = StudentStore.I.search(c.code);
+    final offers = StudentStore.I.search(c.name);
     if (offers.isEmpty) return;
     Navigator.push(context,
         MaterialPageRoute(builder: (_) => CourseDetailScreen(offer: offers.first)));
@@ -97,7 +101,7 @@ class _StudentHomeTabState extends State<StudentHomeTab> {
             decoration: InputDecoration(
               isCollapsed: true,
               border: InputBorder.none,
-              hintText: 'Course name, code, or teacher',
+              hintText: 'Course or teacher',
               hintStyle: Pp.t(15, c: Pp.muted),
             ),
           ),
@@ -120,7 +124,7 @@ class _StudentHomeTabState extends State<StudentHomeTab> {
           children: [
             Expanded(
               child: Text('Last-minute prep · Tonight',
-                  maxLines: 1,
+                  maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: Pp.t(14, w: FontWeight.w700, c: ink)),
             ),
@@ -145,7 +149,8 @@ class _StudentHomeTabState extends State<StudentHomeTab> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          CodeChip(c.code),
+          PpChip('${c.tutors} ${c.tutors == 1 ? 'tutor' : 'tutors'}',
+              kind: ChipKind.blue, fontSize: 12),
           const SizedBox(height: 8),
           Text(c.name,
               maxLines: 1,
@@ -156,7 +161,7 @@ class _StudentHomeTabState extends State<StudentHomeTab> {
               overflow: TextOverflow.ellipsis,
               style: Pp.t(13, c: Pp.muted)),
           const Spacer(),
-          Text('★ ${c.rating} · ${c.tutors} ${c.tutors == 1 ? 'tutor' : 'tutors'}',
+          Text('${c.rating == 0 ? 'New' : '★ ${c.rating}'} · ${c.tutors} ${c.tutors == 1 ? 'tutor' : 'tutors'}',
               style: Pp.t(13, w: FontWeight.w600)),
         ],
       ),
@@ -192,9 +197,68 @@ class _StudentHomeTabState extends State<StudentHomeTab> {
     );
   }
 
+  Widget _step(String n, String title, String sub) => Padding(
+    padding: const EdgeInsets.only(top: 12),
+    child: Row(
+      children: [
+        Container(
+          width: 28,
+          height: 28,
+          alignment: Alignment.center,
+          decoration: const BoxDecoration(color: Color(0xFFE8ECF8), shape: BoxShape.circle),
+          child: Text(n, style: Pp.t(13.5, w: FontWeight.w700, c: Pp.navy, h: 1)),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title, style: Pp.t(14.5, w: FontWeight.w600)),
+              Text(sub, style: Pp.t(12.5, c: Pp.muted)),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+
+  /// First-time guide, shown until the student sends a first request.
+  Widget _welcome(StudentStore store) => Padding(
+    padding: const EdgeInsets.only(top: 14),
+    child: PpCard(
+      bottom: 0,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Get started', style: Pp.t(18, w: FontWeight.w700)),
+          Text('Your first session is three steps away.', style: Pp.t(13.5, c: Pp.muted)),
+          _step('1', 'Find a tutor', 'Search by course or teacher'),
+          _step('2', 'Send a request', 'Pick a free slot. Sessions are free'),
+          _step('3', 'Chat', 'Opens as soon as the tutor accepts'),
+        ],
+      ),
+    ),
+  );
+
+  Widget _noTutors(BuildContext context) => PpEmpty(
+    top: 34,
+    icon: Icons.school_outlined,
+    title: 'No mentors yet',
+    text: 'Mentors appear here once the admin approves them. Passed a course? You can help juniors too.',
+    button: 'Become a mentor',
+    onButton: () => showSwitchToMentorSheet(context),
+  );
+
   @override
   Widget build(BuildContext context) {
     final store = StudentStore.I;
+    return ListenableBuilder(
+      listenable: Listenable.merge([store.catalog, store.bookings]),
+      builder: (context, _) => _content(context, store),
+    );
+  }
+
+  Widget _content(BuildContext context, StudentStore store) {
     return ValueListenableBuilder<List<SNote>>(
       valueListenable: store.notifications,
       builder: (context, notes, _) => ValueListenableBuilder<List<String>>(
@@ -203,9 +267,14 @@ class _StudentHomeTabState extends State<StudentHomeTab> {
           final courses = store.popularCourses;
           final tutors = store.topTutors;
           return PpScreen(
-            title: 'Find a senior',
-            titleTrailing: _bell(notes.any((n) => n.unread)),
+            header: HomeHeader(
+              name: store.name,
+              subtitle: 'Find a senior',
+              trailing: _bell(notes.any((n) => n.unread)),
+            ),
             children: [
+              const SizedBox(height: 6),
+              const AccountNotice(),
               Padding(
                 padding: const EdgeInsets.only(bottom: 14),
                 child: Text('Browse courses from verified peers at your university.',
@@ -214,6 +283,9 @@ class _StudentHomeTabState extends State<StudentHomeTab> {
               _searchBox(),
               const SizedBox(height: 12),
               _tonightBanner(),
+              const SizedBox(height: 12),
+              if (store.live && store.bookings.value.isEmpty) _welcome(store),
+              if (store.live && tutors.isEmpty) _noTutors(context),
               if (courses.isNotEmpty) ...[
                 t2('Popular courses'),
                 SizedBox(
@@ -227,7 +299,7 @@ class _StudentHomeTabState extends State<StudentHomeTab> {
                 ),
               ],
               if (tutors.isNotEmpty) ...[
-                t2('Top-rated tutors'),
+                t2(store.live ? 'Tutors' : 'Top-rated tutors'),
                 ...tutors.map(_tutorCard),
               ],
             ],
@@ -247,6 +319,9 @@ class NotificationsScreen extends StatelessWidget {
     onTap: () {
       n.unread = false;
       StudentStore.I.touchNotes();
+      if (n.id.isNotEmpty) {
+        NotificationRouter.open({'role': 'student', 'type': NotificationRouter.typeForId(n.id)});
+      }
     },
     child: Container(
       padding: const EdgeInsets.symmetric(vertical: 12),

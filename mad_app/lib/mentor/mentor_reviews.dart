@@ -37,27 +37,30 @@ class MyReviewsScreen extends StatelessWidget {
     return PpScreen(
       backTitle: 'My reviews',
       children: [
-        PpCard(
+        if (MentorStore.I.reviewCount == 0)
+          const PpEmpty(
+            top: 60,
+            icon: Icons.star_outline_rounded,
+            title: 'No reviews yet',
+            text: 'Students can review you after a completed session.',
+          )
+        else PpCard(
           child: Row(
             children: [
               Column(
                 children: [
-                  Text('4.9', style: Pp.t(40, w: FontWeight.w800, h: 1.1)),
+                  Text(MentorStore.I.ratingText, style: Pp.t(40, w: FontWeight.w800, h: 1.1)),
                   const SizedBox(height: 2),
-                  const PpStars(5),
+                  PpStars(double.parse(MentorStore.I.ratingText).round()),
                   const SizedBox(height: 2),
-                  Text('23 reviews', style: Pp.t(12.5, c: Pp.muted)),
+                  Text('${MentorStore.I.reviewCount} reviews', style: Pp.t(12.5, c: Pp.muted)),
                 ],
               ),
               const SizedBox(width: 18),
               Expanded(
                 child: Column(
                   children: [
-                    _bar('5', 86),
-                    _bar('4', 12),
-                    _bar('3', 2),
-                    _bar('2', 0),
-                    _bar('1', 0),
+                    for (var n = 5; n >= 1; n--) _bar('$n', MentorStore.I.starPercent(n)),
                   ],
                 ),
               ),

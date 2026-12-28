@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../data/student_data.dart';
+import '../data/when.dart';
+import '../mentor/mentor_availability.dart' show fmtTime;
 import '../ui/pp.dart';
 import 'student_chat.dart';
 import 'student_course_tutor.dart';
@@ -27,6 +29,9 @@ void joinSession(BuildContext context, SBooking b) {
 (String, ChipKind) bookingChip(SBooking b) {
   switch (b.status) {
     case SStatus.accepted:
+      if (b.timeProposed) {
+        return (b.proposedBy == 'tutor' ? 'New time proposed' : 'Change sent', ChipKind.blue);
+      }
       return (b.soon ? 'Starts in 1 h' : 'Accepted', ChipKind.green);
     case SStatus.pending:
       if (b.timeProposed) {
@@ -88,6 +93,12 @@ class _StudentBookingsTabState extends State<StudentBookingsTab> {
   }
 
   Widget _buttons(SBooking b) {
+    if (b.status == SStatus.accepted && b.timeProposed && b.proposedBy == 'tutor') {
+      return fullW(OutBtn('Review change',
+          kind: OutKind.fill,
+          onTap: () => Navigator.push(context,
+              MaterialPageRoute(builder: (_) => ReviewChangeScreen(booking: b)))));
+    }
     switch (b.status) {
       case SStatus.accepted:
         return btnRow([
@@ -237,7 +248,7 @@ class BookingDetailsScreen extends StatelessWidget {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(b.tutor.name, style: Pp.t(14.5, w: FontWeight.w600)),
-                            Text('Tutor · ★ ${b.tutor.rating}',
+                            Text('Tutor · ${b.tutor.stars}',
                                 style: Pp.t(12.5, c: Pp.muted)),
                           ],
                         ),
@@ -248,6 +259,7 @@ class BookingDetailsScreen extends StatelessWidget {
                   InfoRow('Date', '${b.date} ${b.year}'),
                   InfoRow('Time', timeRange(b.time, b.endTime)),
                   InfoRow('Meeting link', b.link ?? 'Not added yet',
+                      copyable: (b.link ?? '').isNotEmpty,
                       vColor: b.link == null ? const Color(0xFF9A5A00) : Pp.ink),
                 ],
               ),
@@ -322,6 +334,14 @@ class BookingDetailsScreen extends StatelessWidget {
                       style: Pp.t(14.5, w: FontWeight.w600, c: Pp.red)),
                 ),
               ),
+            if (accepted && b.timeProposed && b.proposedBy == 'tutor')
+              Padding(
+                padding: const EdgeInsets.only(top: 14),
+                child: fullW(OutBtn('Review new time',
+                    kind: OutKind.blue,
+                    onTap: () => Navigator.push(context,
+                        MaterialPageRoute(builder: (_) => ReviewChangeScreen(booking: b))))),
+              ),
             if (b.status == SStatus.pending && b.timeProposed && b.proposedBy == 'tutor')
               fullW(PrimaryBtn('Review change',
                   onTap: () => Navigator.push(context,
@@ -363,44 +383,75 @@ class _RescheduleScreenState extends State<RescheduleScreen> {
     super.dispose();
   }
 
-  DateTime _tomorrow() {
+  DateTime _today() {
     final n = DateTime.now();
-    return DateTime(n.year, n.month, n.day).add(const Duration(days: 1));
+    return DateTime(n.year, n.month, n.day);
+  }
+
+  bool _okDay(DateTime x, SSlot s) {
+    final wd = _days.indexOf(s.day) + 1;
+    if (x.weekday != wd) return false;
+    return !When.sameDay(x, DateTime.now()) || When.upcoming(x, s.from);
   }
 
   DateTime _next(SSlot? s) {
-    var d = _tomorrow();
+    var d = _today();
     if (s == null) return d;
-    final wd = _days.indexOf(s.day) + 1;
-    while (d.weekday != wd) {
+    for (var i = 0; i < 15 && !_okDay(d, s); i++) {
       d = d.add(const Duration(days: 1));
     }
     return d;
   }
 
+  bool get _anyTime => StudentStore.I.live && _free.isEmpty;
+  TimeOfDay _time = const TimeOfDay(hour: 16, minute: 0);
+
+  Future<void> _pickTime() async {
+    final t = await showTimePicker(context: context, initialTime: _time);
+    if (t != null) setState(() => _time = t);
+  }
+
   Future<void> _pickDate() async {
+    if (_anyTime) {
+      final first = _today();
+      final d = await showDatePicker(
+          context: context,
+          initialDate: _date,
+          firstDate: first,
+          lastDate: first.add(const Duration(days: 90)));
+      if (d != null) setState(() => _date = d);
+      return;
+    }
     final s = _slot;
     if (s == null) return;
-    final wd = _days.indexOf(s.day) + 1;
-    final first = _tomorrow();
+    final first = _today();
     final d = await showDatePicker(
       context: context,
       initialDate: _date,
       firstDate: first,
       lastDate: first.add(const Duration(days: 90)),
-      selectableDayPredicate: (x) => x.weekday == wd,
+      selectableDayPredicate: (x) => _okDay(x, s),
     );
     if (d != null) setState(() => _date = d);
   }
 
   void _send() {
-    final s = _slot;
+    final s = _anyTime
+        ? SSlot(When.weekday(_date), fmtTime(_time), StudentStore.addHours(fmtTime(_time), 1))
+        : _slot;
     if (s == null) {
       ppSnack(context, 'This tutor has no other free slot.');
       return;
     }
+    if (!When.upcoming(_date, s.from)) {
+      ppSnack(context, 'That time has already passed. Pick a later time.');
+      return;
+    }
+    if (widget.booking.reschedules < 2) {
+      widget.booking.changeReason = _reason.text.trim();
+    }
     final ok = StudentStore.I
-        .proposeChange(widget.booking, StudentStore.dayLabel(_date), s.from);
+        .proposeChange(widget.booking, StudentStore.dayLabel(_date), s.from, '${_date.year}');
     if (!ok) {
       ppSnack(context, 'You have already used both time changes.');
       return;
@@ -426,8 +477,15 @@ class _RescheduleScreenState extends State<RescheduleScreen> {
             ],
           ),
         ),
-        t2('Pick a new slot', top: 6, bottom: 10),
-        if (_free.isEmpty)
+        t2(_anyTime ? 'Suggest a new time' : 'Pick a new slot', top: 6, bottom: 10),
+        if (_anyTime)
+          PpField(
+            text: fmtTime(_time),
+            readOnly: true,
+            onTap: _pickTime,
+            suffix: const Icon(Icons.schedule_rounded, size: 18, color: Pp.muted),
+          )
+        else if (_free.isEmpty)
           Text('No free slots right now.', style: Pp.t(14, c: Pp.muted))
         else
           Wrap(

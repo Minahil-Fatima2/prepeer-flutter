@@ -1,7 +1,11 @@
 import 'package:flutter/material.dart';
 
+import '../auth/auth_service.dart';
+import '../shared/chat_attachment.dart';
+import '../data/when.dart';
+
 /// Status of a booking, from the mentor's point of view.
-enum BStatus { pending, accepted, completed, declined, studentCancelled, mentorCancelled }
+enum BStatus { pending, accepted, completed, declined, studentCancelled, mentorCancelled, noShow }
 
 class MBooking {
   final String id;
@@ -9,6 +13,13 @@ class MBooking {
   final String student;
   final String initials;
   final String semester;
+  final String studentId; // Firebase uid, empty for sample data
+  bool awaitingStudent = false; // the mentor proposed a new time
+  String? proposedYear;
+  String? cancelReason;
+  List<String> sharedNotes = [];
+  List<String> noteFiles = [];
+  String privateNotes = '';
   String date; // e.g. "Fri, 20 Nov"
   String year; // e.g. "2026"
   String time; // start time, e.g. "5:00 PM"
@@ -32,6 +43,7 @@ class MBooking {
     required this.student,
     required this.initials,
     this.semester = '4',
+    this.studentId = '',
     required this.date,
     this.year = '2026',
     required this.time,
@@ -61,12 +73,25 @@ class MCourse {
   String grade;
   bool active;
   bool inReview;
+  final String appId; // mentor application id, empty for sample data
   MCourse(this.code, this.name,
       {this.teacher = '',
       this.semester = '4',
       this.grade = 'A',
       this.active = true,
-      this.inReview = false});
+      this.inReview = false,
+      this.appId = ''});
+
+  MCourse copy() => MCourse(code, name,
+      teacher: teacher,
+      semester: semester,
+      grade: grade,
+      active: active,
+      inReview: inReview,
+      appId: appId);
+
+  bool sameAs(MCourse o) =>
+      code == o.code && name == o.name && teacher == o.teacher && active == o.active;
 }
 
 class MSlot {
@@ -79,21 +104,45 @@ class MSlot {
 class MMessage {
   final String text;
   final bool mine;
-  const MMessage(this.text, this.mine);
+
+  /// Firestore id; null until the message has been sent.
+  final String? id;
+  final String? attachmentUrl;
+  final String? attachmentType; // 'image', 'video', or 'pdf'
+  final String? attachmentName;
+  final int? attachmentSize;
+
+  const MMessage(
+    this.text,
+    this.mine, {
+    this.id,
+    this.attachmentUrl,
+    this.attachmentType,
+    this.attachmentName,
+    this.attachmentSize,
+  });
+
+  bool get hasAttachment => attachmentUrl != null && attachmentUrl!.isNotEmpty;
 }
 
 class MThread {
   final String name;
   final String initials;
-  final String course;
-  final String session; // e.g. "Fri, 20 Nov · 5:00 PM"
-  final String shortSession; // e.g. "Fri, 20 Nov"
+  final String otherId; // student uid, empty for sample data
+  String course;
+  String session; // e.g. "Fri, 20 Nov · 5:00 PM"
+  String shortSession; // e.g. "Fri, 20 Nov"
   String last;
   String time;
   int unread;
-  final bool readOnly;
+  bool readOnly;
+
+  /// True once the booked session is over (the chat itself stays open).
+  bool sessionDone = false;
+  bool seenByOther = true;
   final List<MMessage> messages;
   MThread({
+    this.otherId = '',
     required this.name,
     required this.initials,
     required this.course,
@@ -122,12 +171,15 @@ class MNotification {
   final String time;
   final String group; // Today / Earlier
   bool unread;
-  MNotification(this.title, this.sub, this.time, this.group, this.unread);
+  final String id;
+  MNotification(this.title, this.sub, this.time, this.group, this.unread, {this.id = ''});
 }
 
 enum Approval { none, pending, approved, rejected }
 
-/// In-memory data for the mentor side. Replace with sqflite tables later.
+/// Data for Mentor mode. It starts with sample data (used by the gallery and
+/// tests). For a signed-in account [goLive] empties it and LiveSync fills it
+/// from Firestore.
 class MentorStore {
   MentorStore._();
   static final MentorStore I = MentorStore._();
@@ -144,7 +196,7 @@ class MentorStore {
   ]);
   final threads = ValueNotifier<List<MThread>>(_seedThreads());
   final notifications = ValueNotifier<List<MNotification>>(_seedNotifications());
-  final reviews = const <MReview>[
+  List<MReview> reviews = const <MReview>[
     MReview('MS', 'Maryam S.', 5, 'Very patient. Cleared my doubts on trees.', '7 Nov'),
     MReview('ZA', 'Zain A.', 5, 'Explained BFS and DFS so clearly.', '2 Nov'),
     MReview('UK', 'Umar K.', 4, 'Good session, a little rushed at the end.', '28 Oct'),
@@ -158,6 +210,50 @@ class MentorStore {
   String department = 'Computer Science';
   String semester = '4';
 
+  /// True once a real account is signed in.
+  bool live = false;
+
+  /// Latest rejected application (teacher holds the date it was sent).
+  MCourse? rejected;
+
+  /// Changes whenever name, bio or reviews change.
+  final profile = ValueNotifier<int>(0);
+  void touchProfile() => profile.value++;
+
+  /// Removes every sample record before a real account's data arrives.
+  void goLive(AppUser u) {
+    live = true;
+    name = u.name;
+    department = u.dept.isEmpty ? 'Computer Science' : u.dept;
+    semester = u.semester.isEmpty ? '1' : u.semester;
+    bio = u.bio;
+    rejected = null;
+    rejectReason = u.rejectReason.isEmpty ? 'not given' : u.rejectReason;
+    bookings.value = [];
+    courses.value = [];
+    slots.value = [];
+    threads.value = [];
+    notifications.value = [];
+    reviews = [];
+    touchProfile();
+  }
+
+  // The sample numbers are only shown by the gallery.
+  int get sessionsTaught =>
+      live ? bookings.value.where((b) => b.status == BStatus.completed).length : 18;
+  int get reviewCount => live ? reviews.length : 23;
+  String get ratingText {
+    if (!live) return '4.9';
+    if (reviews.isEmpty) return '–';
+    return (reviews.fold<int>(0, (a, r) => a + r.stars) / reviews.length).toStringAsFixed(1);
+  }
+
+  int starPercent(int stars) {
+    if (!live) return const [0, 0, 2, 12, 86][stars - 1];
+    if (reviews.isEmpty) return 0;
+    return (reviews.where((r) => r.stars == stars).length * 100 / reviews.length).round();
+  }
+
   String codeFor(String courseName) {
     for (final c in courses.value) {
       if (c.name == courseName) return c.code;
@@ -167,9 +263,10 @@ class MentorStore {
 
   MThread threadFor(MBooking b) {
     for (final t in threads.value) {
-      if (t.name == b.student) return t;
+      if (live ? t.otherId == b.studentId : t.name == b.student) return t;
     }
     final t = MThread(
+      otherId: b.studentId,
       name: b.student,
       initials: b.initials,
       course: b.course,
@@ -187,6 +284,22 @@ class MentorStore {
   void touchCourses() => courses.value = List<MCourse>.from(courses.value);
   void touchThreads() => threads.value = List<MThread>.from(threads.value);
 
+  void send(MThread t, String text, {ChatAttachment? attachment}) {
+    final trimmed = text.trim();
+    if (t.readOnly || (trimmed.isEmpty && attachment == null)) return;
+    t.messages.add(MMessage(
+      trimmed,
+      true,
+      attachmentUrl: attachment?.url,
+      attachmentType: attachment?.type,
+      attachmentName: attachment?.name,
+      attachmentSize: attachment?.sizeBytes,
+    ));
+    t.last = trimmed.isNotEmpty ? trimmed : attachment!.previewLabel;
+    t.time = 'Now';
+    touchThreads();
+  }
+
   List<MBooking> get pendingRequests =>
       bookings.value.where((b) => b.status == BStatus.pending).toList();
   List<MBooking> get upcoming =>
@@ -198,7 +311,8 @@ class MentorStore {
           b.status == BStatus.completed ||
           b.status == BStatus.declined ||
           b.status == BStatus.studentCancelled ||
-          b.status == BStatus.mentorCancelled)
+          b.status == BStatus.mentorCancelled ||
+          b.status == BStatus.noShow)
       .toList();
 
   /// An accepted booking on the same date that overlaps with [b], if any.
@@ -212,7 +326,9 @@ class MentorStore {
 
   void accept(MBooking b) {
     b.status = BStatus.accepted;
+    if (live) b.acceptedOn = When.label(DateTime.now());
     touchBookings();
+    if (live) return; // LiveSync opens the chat in Firestore
     // Chats open once a request is accepted.
     if (!threads.value.any((t) => t.name == b.student)) {
       threads.value = [

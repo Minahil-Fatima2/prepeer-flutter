@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 /// PrePeer design tokens. Values come straight from the design PDF.
 class Pp {
@@ -359,6 +360,23 @@ class PpTabBar extends StatelessWidget {
     this.dotOn,
   });
 
+  /// Icon for each tab: filled when selected, outlined otherwise.
+  static IconData _icon(String label, bool on) {
+    final pair = switch (label) {
+      'Home' => (Icons.home_rounded, Icons.home_outlined),
+      'Search' => (Icons.search_rounded, Icons.search_rounded),
+      'Dashboard' => (Icons.dashboard_rounded, Icons.dashboard_outlined),
+      'Bookings' => (Icons.calendar_month_rounded, Icons.calendar_month_outlined),
+      'Chats' => (Icons.chat_bubble_rounded, Icons.chat_bubble_outline_rounded),
+      'Profile' => (Icons.person_rounded, Icons.person_outline_rounded),
+      'Approvals' => (Icons.verified_rounded, Icons.verified_outlined),
+      'Reports' => (Icons.flag_rounded, Icons.outlined_flag_rounded),
+      'Users' => (Icons.group_rounded, Icons.group_outlined),
+      _ => (Icons.circle, Icons.circle_outlined),
+    };
+    return on ? pair.$1 : pair.$2;
+  }
+
   @override
   Widget build(BuildContext context) {
     final bottom = MediaQuery.of(context).padding.bottom;
@@ -385,29 +403,46 @@ class PpTabBar extends StatelessWidget {
                         child: Container(height: 3, color: Pp.blue),
                       ),
                     Padding(
-                      padding: EdgeInsets.only(bottom: 8 + bottom),
+                      padding: EdgeInsets.fromLTRB(2, 3, 2, bottom),
                       child: Center(
-                        child: Stack(
-                          clipBehavior: Clip.none,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
                           children: [
-                            Text(
-                              items[i],
-                              style: Pp.t(14,
-                                  w: i == active ? FontWeight.w700 : FontWeight.w400,
-                                  c: i == active ? Pp.blue : Pp.muted,
-                                  h: 1.2),
-                            ),
-                            if (dotOn == items[i])
-                              Positioned(
-                                right: -12,
-                                top: -8,
-                                child: Container(
-                                  width: 9,
-                                  height: 9,
-                                  decoration: const BoxDecoration(
-                                      color: Pp.blue, shape: BoxShape.circle),
+                            Stack(
+                              clipBehavior: Clip.none,
+                              children: [
+                                Icon(
+                                  _icon(items[i], i == active),
+                                  size: 26,
+                                  color: i == active ? Pp.blue : Pp.muted,
                                 ),
+                                if (dotOn == items[i])
+                                  Positioned(
+                                    right: -5,
+                                    top: -2,
+                                    child: Container(
+                                      width: 9,
+                                      height: 9,
+                                      decoration: const BoxDecoration(
+                                          color: Pp.blue, shape: BoxShape.circle),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            // Always one line: long labels shrink instead of wrapping.
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                items[i],
+                                maxLines: 1,
+                                softWrap: false,
+                                style: Pp.t(12,
+                                    w: i == active ? FontWeight.w700 : FontWeight.w500,
+                                    c: i == active ? Pp.blue : Pp.muted,
+                                    h: 1.2),
                               ),
+                            ),
                           ],
                         ),
                       ),
@@ -561,27 +596,45 @@ class InfoRow extends StatelessWidget {
   final String k;
   final String v;
   final Color? vColor;
-  const InfoRow(this.k, this.v, {super.key, this.vColor});
+
+  /// When true, tapping the row copies [v] to the clipboard.
+  final bool copyable;
+  const InfoRow(this.k, this.v, {super.key, this.vColor, this.copyable = false});
 
   @override
-  Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.symmetric(vertical: 11),
-        decoration: const BoxDecoration(
-          border: Border(top: BorderSide(color: Pp.line)),
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(k, style: Pp.t(15, c: Pp.muted)),
-            const SizedBox(width: 12),
-            Flexible(
-              child: Text(v,
-                  textAlign: TextAlign.right,
-                  style: Pp.t(15, w: FontWeight.w600, c: vColor ?? Pp.ink)),
-            ),
+  Widget build(BuildContext context) {
+    final row = Container(
+      padding: const EdgeInsets.symmetric(vertical: 11),
+      decoration: const BoxDecoration(
+        border: Border(top: BorderSide(color: Pp.line)),
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(k, style: Pp.t(15, c: Pp.muted)),
+          const SizedBox(width: 12),
+          Flexible(
+            child: Text(v,
+                textAlign: TextAlign.right,
+                style: Pp.t(15, w: FontWeight.w600, c: vColor ?? Pp.ink)),
+          ),
+          if (copyable) ...[
+            const SizedBox(width: 8),
+            const Icon(Icons.copy_rounded, size: 18, color: Pp.blue),
           ],
-        ),
-      );
+        ],
+      ),
+    );
+    if (!copyable) return row;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () {
+        Clipboard.setData(ClipboardData(text: v));
+        ppSnack(context, '$k copied.');
+      },
+      child: row,
+    );
+  }
 }
 
 class PpToggle extends StatelessWidget {

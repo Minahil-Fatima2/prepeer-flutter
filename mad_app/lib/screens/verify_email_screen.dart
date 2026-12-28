@@ -16,11 +16,13 @@ import 'login_screen.dart';
 class VerifyEmailScreen extends StatefulWidget {
   final String email;
   final bool isMentor;
+  final bool initialEmailSent;
 
   const VerifyEmailScreen({
     super.key,
     required this.email,
     this.isMentor = false,
+    this.initialEmailSent = true,
   });
 
   @override
@@ -29,24 +31,62 @@ class VerifyEmailScreen extends StatefulWidget {
 
 class _VerifyEmailScreenState extends State<VerifyEmailScreen> {
   static const int _cooldownSeconds = 30;
+  static const int _rateLimitCooldownSeconds = 60;
   Timer? _timer;
+  Timer? _autoRetryTimer;
   int _cooldown = _cooldownSeconds;
+  bool _resending = false;
+  late bool _emailSent;
 
   @override
   void initState() {
     super.initState();
-    _startCooldown();
+    _emailSent = widget.initialEmailSent;
+    if (_emailSent) {
+      _startCooldown(seconds: _cooldownSeconds);
+    } else {
+      _cooldown = 0;
+      if (AuthService.instance.isSignedIn) {
+        _autoRetryTimer = Timer(const Duration(seconds: 6), _autoRetrySend);
+      }
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final reason = AuthService.instance.lastVerificationError;
+        _showMessage(
+          reason != null
+              ? 'Account created. $reason'
+              : 'Account created, but the verification email has not been sent yet. Tap "Resend email" below.',
+        );
+      });
+    }
   }
 
   @override
   void dispose() {
     _timer?.cancel();
+    _autoRetryTimer?.cancel();
     super.dispose();
   }
 
-  void _startCooldown() {
+  Future<void> _autoRetrySend() async {
+    if (!mounted || _emailSent || _resending) return;
+    setState(() => _resending = true);
+    try {
+      await AuthService.instance.resendVerification();
+      if (!mounted) return;
+      setState(() => _emailSent = true);
+      _showMessage('Verification email sent to ${widget.email}');
+      _startCooldown();
+    } catch (_) {
+      // Leave cooldown at 0 so the user can manually tap "Resend email".
+    } finally {
+      if (mounted) setState(() => _resending = false);
+    }
+  }
+
+  void _startCooldown({int seconds = _cooldownSeconds}) {
     _timer?.cancel();
-    setState(() => _cooldown = _cooldownSeconds);
+    setState(() => _cooldown = seconds);
     _timer = Timer.periodic(const Duration(seconds: 1), (t) {
       if (!mounted) {
         t.cancel();
@@ -64,14 +104,25 @@ class _VerifyEmailScreenState extends State<VerifyEmailScreen> {
   }
 
   Future<void> _resend() async {
-    if (_cooldown > 0) return;
+    if (_cooldown > 0 || _resending) return;
+    _autoRetryTimer?.cancel();
+    setState(() => _resending = true);
     try {
       await AuthService.instance.resendVerification();
       if (!mounted) return;
+      setState(() => _emailSent = true);
       _showMessage('Verification email sent again');
       _startCooldown();
     } catch (e) {
-      if (mounted) _showMessage('$e');
+      if (!mounted) return;
+      final msg = '$e';
+      _showMessage(msg);
+      final lower = msg.toLowerCase();
+      if (lower.contains('too many') || lower.contains('limit reached')) {
+        _startCooldown(seconds: _rateLimitCooldownSeconds);
+      }
+    } finally {
+      if (mounted) setState(() => _resending = false);
     }
   }
 
@@ -164,7 +215,9 @@ class _VerifyEmailScreenState extends State<VerifyEmailScreen> {
                   const SizedBox(height: 8),
                   Text.rich(
                     TextSpan(
-                      text: 'We sent a link to ',
+                      text: _emailSent
+                          ? 'We sent a link to '
+                          : 'Verification email is pending for ',
                       style: const TextStyle(
                         fontSize: 14,
                         height: 1.6,
@@ -198,15 +251,17 @@ class _VerifyEmailScreenState extends State<VerifyEmailScreen> {
                   ),
                   const SizedBox(height: 8),
                   TextButton(
-                    onPressed: _cooldown > 0 ? null : _resend,
+                    onPressed: (_cooldown > 0 || _resending) ? null : _resend,
                     child: Text(
-                      _cooldown > 0
-                          ? 'Resend email in ${_cooldown}s'
-                          : 'Resend email',
+                      _resending
+                          ? 'Sending...'
+                          : _cooldown > 0
+                              ? 'Resend email in ${_cooldown}s'
+                              : 'Resend email',
                       style: TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w500,
-                        color: _cooldown > 0
+                        color: (_cooldown > 0 || _resending)
                             ? AppColors.textSecondary
                             : AppColors.primary,
                       ),

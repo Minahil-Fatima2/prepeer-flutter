@@ -1,3 +1,4 @@
+import 'admin_service.dart';
 import 'package:flutter/material.dart';
 
 import '../auth/auth_service.dart';
@@ -61,9 +62,17 @@ class UserReport {
   final String past;
   final String details;
   final bool isDemo;
+  final String id, reporterId, againstId; // empty for sample data
+  final List<String> proofUrls;
+  bool proofRequested;
   bool resolved;
   String? outcome;
   UserReport({
+    this.id = '',
+    this.reporterId = '',
+    this.againstId = '',
+    this.proofUrls = const [],
+    this.proofRequested = false,
     required this.reason,
     required this.by,
     required this.against,
@@ -85,8 +94,12 @@ class AdminUserRecord {
   final String semester;
   final String mentorStatus;
   final bool isDemo;
+  final bool banned;
+  final int warnings;
 
   const AdminUserRecord({
+    this.banned = false,
+    this.warnings = 0,
     required this.id,
     required this.name,
     required this.email,
@@ -215,32 +228,19 @@ class AdminStore {
     ),
   ]);
 
-  /// Merges real Firestore applications & users (`isDemo: false`) with
-  /// protected demo records (`isDemo: true`), never deleting demo data.
+  /// Replaces the sample records with the real ones from Firestore.
+  /// (The samples are only shown by the gallery and tests.)
   Future<void> loadFromFirebase() async {
     final realApps = await AuthService.instance.fetchApplications();
-    final demoApps = applications.value.where((a) => a.isDemo).toList();
-    final mergedApps = <MentorApplication>[
-      ...realApps.where((a) => !a.isDemo),
-      ...demoApps,
-    ];
-    applications.value = mergedApps;
+    applications.value = realApps.where((a) => !a.isDemo).toList();
     AppController.to.setPendingCount(
-      mergedApps.where((a) => a.status == AppStatus.pending).length,
+      applications.value.where((a) => a.status == AppStatus.pending).length,
     );
-
-    try {
-      final realUsers = await AuthService.instance.fetchUsers();
-      final demoUsers = users.value.where((u) => u.isDemo).toList();
-      final seenIds = <String>{};
-      final mergedUsers = <AdminUserRecord>[];
-      for (final u in [...realUsers.where((u) => !u.isDemo), ...demoUsers]) {
-        if (seenIds.add(u.id)) mergedUsers.add(u);
-      }
-      users.value = mergedUsers;
-    } catch (_) {
-      // Keep existing demo users visible even if users query fails.
-    }
+    final realUsers = await AuthService.instance.fetchUsers();
+    users.value = realUsers.where((u) => !u.isDemo).toList();
+    final admin = AdminService();
+    await admin.publishApprovedMentors();
+    reports.value = await admin.fetchReports();
   }
 
   void touchApps() {

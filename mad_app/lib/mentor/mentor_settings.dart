@@ -1,8 +1,13 @@
+import '../shared/report_screens.dart';
 import 'package:flutter/material.dart';
+import '../data/live_sync.dart';
+import '../data/student_data.dart';
+import '../student/student_settings.dart' show studentProfileTick;
 
 import '../auth/auth_service.dart';
 import '../shared/settings_shared.dart';
 import '../ui/pp.dart';
+import '../widgets/program_picker_field.dart';
 import 'mentor_availability.dart';
 import 'mentor_data.dart';
 import 'mentor_profile.dart';
@@ -38,7 +43,9 @@ class MentorSettingsScreen extends StatelessWidget {
           settingsRow('Blocked users', onTap: () => _go(context, const BlockedUsersScreen())),
         ]),
         settingsGroup('ABOUT', [
+          settingsRow('About PrePeer', onTap: () => _go(context, const AboutScreen())),
           settingsRow('Help and FAQ', onTap: () => _go(context, const HelpFaqScreen())),
+          settingsRow('My reports', onTap: () => _go(context, const MyReportsScreen())),
           settingsRow('Terms and privacy', onTap: () => _go(context, const TermsScreen())),
         ]),
         settingsOutro(context, user: user),
@@ -59,20 +66,14 @@ class _MentorEditProfileScreenState extends State<MentorEditProfileScreen> {
   final store = MentorStore.I;
   late final _name = TextEditingController(text: store.name);
   late final _bio = TextEditingController(text: store.bio);
-  late String _dept = store.department;
+  late final _deptCtrl = TextEditingController(text: store.department);
   late String _sem = store.semester;
-
-  static const _depts = [
-    'Computer Science',
-    'Software Engineering',
-    'Electrical Engineering',
-    'Business Administration',
-  ];
 
   @override
   void dispose() {
     _name.dispose();
     _bio.dispose();
+    _deptCtrl.dispose();
     super.dispose();
   }
 
@@ -106,10 +107,24 @@ class _MentorEditProfileScreenState extends State<MentorEditProfileScreen> {
           ppSnack(context, 'Enter your name.');
           return;
         }
+        final dept = _deptCtrl.text.trim();
+        if (dept.isEmpty) {
+          ppSnack(context, 'Select or enter your program / department.');
+          return;
+        }
         store.name = _name.text.trim();
         store.bio = _bio.text.trim();
-        store.department = _dept;
+        store.department = dept;
         store.semester = _sem;
+        store.touchProfile();
+        if (store.live) {
+          final s = StudentStore.I;
+          s.name = store.name;
+          s.dept = store.department;
+          s.semester = store.semester;
+          studentProfileTick.value++;
+          LiveSync.I.saveProfile();
+        }
         Navigator.pop(context);
         ppSnack(context, 'Profile saved.');
       }),
@@ -121,12 +136,7 @@ class _MentorEditProfileScreenState extends State<MentorEditProfileScreen> {
           ),
         ),
         PpField(label: 'Full name', controller: _name),
-        PpField(
-          label: 'Department',
-          text: _dept,
-          suffix: arrow,
-          onTap: () => _pick('Department', _depts, _dept, (v) => setState(() => _dept = v)),
-        ),
+        ProgramPickerField(controller: _deptCtrl),
         PpField(
           label: 'Semester',
           text: _sem,

@@ -16,12 +16,20 @@ service cloud.firestore {
       );
     }
 
+    // False once the admin blocks the account.
+    function notBanned() {
+      return signedIn()
+        && get(/databases/$(database)/documents/users/$(request.auth.uid))
+             .data.get('banned', false) != true;
+    }
+
     // users/{uid}: one profile per account.
     match /users/{uid} {
       allow read: if (signedIn() && request.auth.uid == uid) || isAdmin();
 
       // A new account can only create itself as a student, except the hardcoded admin email.
-      allow create: if signedIn() && request.auth.uid == uid && (
+      allow create: if signedIn() && request.auth.uid == uid
+        && request.resource.data.get('banned', false) == false && (
         request.resource.data.role == 'student'
         || (request.auth.token.email == 'admin@prepeer.app' && request.resource.data.role == 'admin')
       );
@@ -31,13 +39,17 @@ service cloud.firestore {
       allow update: if isAdmin() || (
         signedIn() && request.auth.uid == uid
         && request.resource.data.role == resource.data.role
+        // Only the admin can block or warn, or undo it.
+        && request.resource.data.get('banned', false) == resource.data.get('banned', false)
+        && request.resource.data.get('warnings', []) == resource.data.get('warnings', [])
         && (request.resource.data.mentorStatus == resource.data.mentorStatus
             || request.resource.data.mentorStatus in ['none', 'pending'])
       );
 
       // Demo records (isDemo == true) are protected from deletion.
-      allow delete: if ((signedIn() && request.auth.uid == uid) || isAdmin())
-        && resource.data.isDemo != true;
+      allow delete: if ((signedIn() && request.auth.uid == uid
+          && resource.data.get('banned', false) != true) || isAdmin())
+        && resource.data.get('isDemo', false) != true;
     }
 
     // mentorApplications/{id}: course + grade + CGPA + bio + proof sent for admin approval.
@@ -45,10 +57,132 @@ service cloud.firestore {
       allow create: if signedIn()
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.status == 'pending'
-        && request.resource.data.isDemo != true;
+        && request.resource.data.get('isDemo', false) != true;
       allow read: if isAdmin() || (signedIn() && resource.data.uid == request.auth.uid);
       allow update: if isAdmin();
-      allow delete: if isAdmin() && resource.data.isDemo != true;
+      allow delete: if isAdmin() && resource.data.get('isDemo', false) != true;
+    }
+
+    // mentors/{uid}: the public profile students search. Only an approved
+    // mentor can publish one.
+    match /mentors/{uid} {
+      allow read: if signedIn();
+      allow create, update: if isAdmin() || (notBanned() && request.auth.uid == uid
+        && get(/databases/$(database)/documents/users/$(uid)).data.mentorStatus == 'approved');
+      allow delete: if isAdmin() || (signedIn() && request.auth.uid == uid);
+    }
+
+    // bookings/{id}: visible only to the student and the mentor in it.
+    match /bookings/{id} {
+      allow read: if isAdmin() || (signedIn()
+        && (resource.data.studentId == request.auth.uid
+            || resource.data.mentorId == request.auth.uid));
+
+      allow create: if notBanned()
+        && request.resource.data.studentId == request.auth.uid
+        && request.resource.data.mentorId != request.auth.uid
+        && request.resource.data.status == 'pending'
+        && exists(/databases/$(database)/documents/mentors/$(request.resource.data.mentorId));
+
+      allow update: if isAdmin() || (notBanned()
+        && request.resource.data.studentId == resource.data.studentId
+        && request.resource.data.mentorId == resource.data.mentorId
+        && (mentorChange() || studentChange()));
+
+      function mentorChange() {
+        return resource.data.mentorId == request.auth.uid
+          && resource.data.status != 'studentCancelled';
+      }
+
+      // A student can never accept their own request or set the meeting link.
+      function studentChange() {
+        return resource.data.studentId == request.auth.uid
+          && !(resource.data.status in ['declined', 'mentorCancelled'])
+          && request.resource.data.link == resource.data.link
+          && (request.resource.data.proposedBy == resource.data.proposedBy
+              || request.resource.data.proposedBy in ['', 'student'])
+          && (request.resource.data.status == resource.data.status
+              || request.resource.data.status == 'studentCancelled'
+              || (resource.data.status == 'accepted'
+                  && request.resource.data.status in ['completed', 'noShow'])
+              || (resource.data.status == 'pending'
+                  && request.resource.data.status == 'accepted'
+                  && resource.data.proposedBy == 'tutor'
+                  && request.resource.data.date == resource.data.proposedDate));
+      }
+    }
+
+    // chats/{studentId_mentorId}: opens only for an accepted booking.
+    match /chats/{chatId} {
+      allow read: if signedIn() && request.auth.uid in resource.data.members;
+
+      allow create: if notBanned()
+        && request.auth.uid in request.resource.data.members
+        && chatId == request.resource.data.studentId + '_' + request.resource.data.mentorId
+        && request.resource.data.members
+             == [request.resource.data.studentId, request.resource.data.mentorId]
+        && acceptedBooking(request.resource.data);
+
+      allow update: if notBanned()
+        && request.auth.uid in resource.data.members
+        && request.resource.data.members == resource.data.members;
+
+      function acceptedBooking(chat) {
+        let b = get(/databases/$(database)/documents/bookings/$(chat.bookingId)).data;
+        return b.studentId == chat.studentId && b.mentorId == chat.mentorId
+          && b.status in ['accepted', 'completed'];
+      }
+
+      match /messages/{messageId} {
+        allow read: if signedIn() && request.auth.uid in chatId.split('_');
+        allow create: if notBanned()
+          && request.auth.uid in chatId.split('_')
+          && request.resource.data.senderId == request.auth.uid
+          && request.resource.data.text is string
+          && request.resource.data.text.size() <= 2000;
+      }
+    }
+
+    // reviews/{bookingId}: one per completed session, written by the student.
+    match /reviews/{id} {
+      allow read: if signedIn();
+      allow create: if notBanned()
+        && request.resource.data.studentId == request.auth.uid
+        && request.resource.data.bookingId == id
+        && request.resource.data.stars is int
+        && request.resource.data.stars >= 1 && request.resource.data.stars <= 5
+        && completedBooking(request.resource.data);
+      allow delete: if isAdmin();
+
+      function completedBooking(r) {
+        let b = get(/databases/$(database)/documents/bookings/$(id)).data;
+        return b.studentId == r.studentId && b.mentorId == r.mentorId
+          && b.status == 'completed';
+      }
+    }
+
+    // reports/{id}: only the reporter and the admin can read them.
+    match /reports/{id} {
+      allow read: if isAdmin() || (signedIn() && resource.data.reporterId == request.auth.uid);
+      allow create: if notBanned()
+        && request.resource.data.reporterId == request.auth.uid
+        && request.resource.data.status == 'open'
+        && request.resource.data.proofUrls.size() <= 3;
+      // The reporter may only add proof; the admin decides.
+      allow update: if isAdmin() || (notBanned()
+        && resource.data.reporterId == request.auth.uid
+        && resource.data.status != 'resolved'
+        && request.resource.data.status == 'open'
+        && request.resource.data.proofUrls.size() <= 3
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['proofUrls', 'status', 'updatedAt']));
+      allow delete: if isAdmin();
+    }
+
+    match /notifications/{id} {
+      allow read: if signedIn();
+      allow create: if notBanned();
+      allow update, delete: if isAdmin();
     }
   }
 }

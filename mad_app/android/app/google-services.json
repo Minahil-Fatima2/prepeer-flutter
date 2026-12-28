@@ -1,13 +1,13 @@
 {
   "project_info": {
-    "project_number": "416067717311",
-    "project_id": "mad-app-73d09",
-    "storage_bucket": "mad-app-73d09.firebasestorage.app"
+    "project_number": "28227438376",
+    "project_id": "first-project-deb73",
+    "storage_bucket": "first-project-deb73.firebasestorage.app"
   },
   "client": [
     {
       "client_info": {
-        "mobilesdk_app_id": "1:416067717311:android:27a535ae9f7359f2555e0a",
+        "mobilesdk_app_id": "1:28227438376:android:7373f2914dbefb7350b21d",
         "android_client_info": {
           "package_name": "com.example.mad_app"
         }
@@ -15,7 +15,7 @@
       "oauth_client": [],
       "api_key": [
         {
-          "current_key": "AIzaSyBWdDKtVu5FEu00IU1Bw0xvRTymuU5B_tc"
+          "current_key": "AIzaSyBWN6HCM0BRYndYFFFkVypL1V2vSCLLRjA"
         }
       ],
       "services": {

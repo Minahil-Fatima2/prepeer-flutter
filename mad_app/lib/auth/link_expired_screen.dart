@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../screens/login_screen.dart';
 import '../screens/verify_email_screen.dart';
 import '../ui/pp.dart';
+import 'auth_service.dart';
 
 /// Link expired: shown when email verification link has timed out.
 /// Page 7 of the PrePeer complete app flow.
@@ -59,12 +60,24 @@ class LinkExpiredScreen extends StatelessWidget {
             width: 200,
             child: PrimaryBtn(
               'Send a new link',
-              onTap: () {
-                ppSnack(context, 'New verification link sent to $email');
-                Navigator.pushReplacement(
-                  context,
+              onTap: () async {
+                final nav = Navigator.of(context);
+                var sent = false;
+                try {
+                  await AuthService.instance.resendVerification();
+                  sent = true;
+                  if (context.mounted) {
+                    ppSnack(context, 'New verification link sent to $email');
+                  }
+                } catch (e) {
+                  if (context.mounted) ppSnack(context, '$e');
+                }
+                nav.pushReplacement(
                   MaterialPageRoute(
-                    builder: (_) => VerifyEmailScreen(email: email),
+                    builder: (_) => VerifyEmailScreen(
+                      email: email,
+                      initialEmailSent: sent,
+                    ),
                   ),
                 );
               },

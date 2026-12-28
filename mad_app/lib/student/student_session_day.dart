@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../data/student_data.dart';
+import '../shared/chat_attachment.dart';
 import '../ui/pp.dart';
 
 /// "Did your session happen?"
@@ -107,6 +108,7 @@ class _SessionNotesScreenState extends State<SessionNotesScreen> {
       backTitle: 'Session notes',
       fixedBottom: PrimaryBtn('Save notes', onTap: () {
         b.myNotes = _mine.text.trim();
+        StudentStore.I.touchBookings();
         Navigator.pop(context);
         ppSnack(context, 'Notes saved.');
       }),
@@ -140,6 +142,7 @@ class _SessionNotesScreenState extends State<SessionNotesScreen> {
             ],
           ),
         ),
+        if (b.noteFiles.isNotEmpty) NoteFileList(files: b.noteFiles),
         if (b.file != null)
           PpCard(
             child: Row(
@@ -200,7 +203,7 @@ class _WriteReviewScreenState extends State<WriteReviewScreen> {
       ppSnack(context, 'Keep your review under 1000 characters.');
       return;
     }
-    StudentStore.I.review(widget.booking);
+    StudentStore.I.review(widget.booking, _stars, _text.text.trim());
     ppSnack(context, 'Thanks for your review.');
     Navigator.pop(context);
   }

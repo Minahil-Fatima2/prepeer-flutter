@@ -68,7 +68,7 @@ class _StudentSearchTabState extends State<StudentSearchTab> {
             decoration: InputDecoration(
               isCollapsed: true,
               border: InputBorder.none,
-              hintText: 'Course name, code, or teacher',
+              hintText: 'Course or teacher',
               hintStyle: Pp.t(15, c: Pp.muted),
             ),
           ),
@@ -119,8 +119,9 @@ class _StudentSearchTabState extends State<StudentSearchTab> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              CodeChip(c.code),
-              Text('★ ${t.rating}', style: Pp.t(15, w: FontWeight.w700)),
+              PpChip(t.dept.isEmpty ? 'Course' : t.dept,
+                  kind: ChipKind.blue, fontSize: 12),
+              Text(t.stars, style: Pp.t(15, w: FontWeight.w700)),
             ],
           ),
           const SizedBox(height: 8),
@@ -145,6 +146,13 @@ class _StudentSearchTabState extends State<StudentSearchTab> {
 
   @override
   Widget build(BuildContext context) {
+    return ValueListenableBuilder<int>(
+      valueListenable: StudentStore.I.catalog,
+      builder: (context, _, _) => _results(),
+    );
+  }
+
+  Widget _results() {
     return ValueListenableBuilder<String>(
       valueListenable: studentSearchQuery,
       builder: (context, q, _) => ValueListenableBuilder<SFilters>(
@@ -158,12 +166,19 @@ class _StudentSearchTabState extends State<StudentSearchTab> {
               children: [
                 _searchField(q),
                 _chips(f),
-                if (offers.isEmpty)
+                if (StudentStore.I.live && StudentStore.I.tutors.isEmpty)
+                  const PpEmpty(
+                    top: 50,
+                    icon: Icons.school_outlined,
+                    title: 'No mentors yet',
+                    text: 'Mentors appear here once the admin approves them. Please check back soon.',
+                  )
+                else if (offers.isEmpty)
                   PpEmpty(
                     top: 50,
                     icon: Icons.search_rounded,
                     title: 'No tutors found',
-                    text: 'Try a different course, code or teacher, or remove some filters.',
+                    text: 'Try a different course or teacher, or remove some filters.',
                     button: 'Clear filters',
                     onButton: _clearAll,
                   )

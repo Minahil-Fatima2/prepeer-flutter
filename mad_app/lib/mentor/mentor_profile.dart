@@ -4,6 +4,7 @@ import '../auth/auth_service.dart';
 import '../app_gate.dart';
 import '../screens/dashboard_screen.dart';
 import '../shared/settings_shared.dart';
+import '../services/notification_router.dart';
 import '../ui/pp.dart';
 import 'mentor_availability.dart';
 import 'mentor_data.dart';
@@ -134,7 +135,12 @@ class MentorProfileTab extends StatelessWidget {
   const MentorProfileTab({super.key, this.user});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ValueListenableBuilder<int>(
+        valueListenable: MentorStore.I.profile,
+        builder: (context, _, _) => _profile(context),
+      );
+
+  Widget _profile(BuildContext context) {
     final store = MentorStore.I;
     return PpScreen(
       padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
@@ -146,7 +152,11 @@ class MentorProfileTab extends StatelessWidget {
           children: [
             const Icon(Icons.star_rounded, size: 15, color: Pp.amber),
             const SizedBox(width: 2),
-            Text('4.9 · 23 reviews', style: Pp.t(13, w: FontWeight.w600, c: Pp.amber)),
+            Text(
+                store.reviewCount == 0
+                    ? 'New mentor'
+                    : '${store.ratingText} · ${store.reviewCount} reviews',
+                style: Pp.t(13, w: FontWeight.w600, c: Pp.amber)),
           ],
         ),
         onSettings: () => Navigator.push(context,
@@ -265,6 +275,13 @@ class MyCoursesScreen extends StatelessWidget {
                 MaterialPageRoute(
                     builder: (_) => const AddCourseScreen(firstCourse: false)))),
         children: [
+          if (list.isEmpty)
+            const PpEmpty(
+              top: 50,
+              icon: Icons.menu_book_outlined,
+              title: 'No courses yet',
+              text: 'Add a course you passed. It goes live after the admin approves it.',
+            ),
           for (final c in list)
             PpCard(
               bottom: 8,
@@ -275,17 +292,9 @@ class MyCoursesScreen extends StatelessWidget {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Expanded(
-                    child: Row(
-                      children: [
-                        CodeChip(c.code),
-                        const SizedBox(width: 10),
-                        Flexible(
-                          child: Text(c.name,
-                              overflow: TextOverflow.ellipsis,
-                              style: Pp.t(14, w: FontWeight.w600)),
-                        ),
-                      ],
-                    ),
+                    child: Text(c.name,
+                        overflow: TextOverflow.ellipsis,
+                        style: Pp.t(14, w: FontWeight.w600)),
                   ),
                   const SizedBox(width: 8),
                   PpChip(
@@ -298,7 +307,7 @@ class MyCoursesScreen extends StatelessWidget {
                 ],
               ),
             ),
-          Padding(
+          if (list.isNotEmpty) Padding(
             padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
             child: Text('Tap a course to edit it or turn it off.',
                 style: Pp.t(13, c: Pp.muted)),
@@ -319,14 +328,12 @@ class EditCourseScreen extends StatefulWidget {
 }
 
 class _EditCourseScreenState extends State<EditCourseScreen> {
-  late final _code = TextEditingController(text: widget.course.code);
   late final _name = TextEditingController(text: widget.course.name);
   late final _teacher = TextEditingController(text: widget.course.teacher);
   late bool _active = widget.course.active;
 
   @override
   void dispose() {
-    _code.dispose();
     _name.dispose();
     _teacher.dispose();
     super.dispose();
@@ -358,12 +365,11 @@ class _EditCourseScreenState extends State<EditCourseScreen> {
     return PpScreen(
       backTitle: 'Edit course',
       fixedBottom: PrimaryBtn('Save changes', onTap: () {
-        if (_code.text.trim().isEmpty || _name.text.trim().isEmpty) {
-          ppSnack(context, 'Code and name can\'t be empty.');
+        if (_name.text.trim().isEmpty) {
+          ppSnack(context, 'Course name can\'t be empty.');
           return;
         }
         final c = widget.course;
-        c.code = _code.text.trim().toUpperCase();
         c.name = _name.text.trim();
         c.teacher = _teacher.text.trim();
         c.active = _active;
@@ -372,7 +378,6 @@ class _EditCourseScreenState extends State<EditCourseScreen> {
         ppSnack(context, 'Course updated.');
       }),
       children: [
-        PpField(label: 'Course code', controller: _code),
         PpField(label: 'Course name', controller: _name),
         PpField(label: 'Teacher', controller: _teacher),
         PpCard(
@@ -408,7 +413,18 @@ class _EditCourseScreenState extends State<EditCourseScreen> {
 class MentorNotificationsScreen extends StatelessWidget {
   const MentorNotificationsScreen({super.key});
 
-  Widget _item(MNotification n) => Container(
+  Widget _item(MNotification n) => GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () {
+          n.unread = false;
+          MentorStore.I.notifications.value =
+              List<MNotification>.from(MentorStore.I.notifications.value);
+          if (n.id.isNotEmpty) {
+            NotificationRouter.open(
+                {'role': 'mentor', 'type': NotificationRouter.typeForId(n.id)});
+          }
+        },
+        child: Container(
         padding: const EdgeInsets.symmetric(vertical: 12),
         decoration: const BoxDecoration(
           border: Border(bottom: BorderSide(color: Pp.line)),
@@ -436,7 +452,7 @@ class MentorNotificationsScreen extends StatelessWidget {
             Text(n.time, style: Pp.t(12, c: Pp.muted)),
           ],
         ),
-      );
+      ));
 
   @override
   Widget build(BuildContext context) {
@@ -447,7 +463,14 @@ class MentorNotificationsScreen extends StatelessWidget {
         backTitle: 'Notifications',
         backBottom: 10,
         children: [
-          Padding(
+          if (list.isEmpty)
+            const PpEmpty(
+              top: 50,
+              icon: Icons.notifications_none_rounded,
+              title: 'No notifications yet',
+              text: 'New requests and reviews show up here.',
+            ),
+          if (list.isNotEmpty) Padding(
             padding: const EdgeInsets.only(bottom: 6),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -467,7 +490,7 @@ class MentorNotificationsScreen extends StatelessWidget {
             ),
           ),
           for (final n in list.where((e) => e.group == 'Today')) _item(n),
-          Padding(
+          if (list.isNotEmpty) Padding(
             padding: const EdgeInsets.only(top: 16),
             child: Text('Earlier', style: Pp.t(13, w: FontWeight.w600, c: Pp.muted)),
           ),

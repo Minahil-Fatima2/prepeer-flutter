@@ -1,6 +1,9 @@
+import '../shared/chat_attachment.dart';
+import '../shared/report_screens.dart';
 import 'package:flutter/material.dart';
 
 import '../ui/pp.dart';
+import 'mentor_availability.dart';
 import 'mentor_data.dart';
 
 void openChatFor(BuildContext context, MBooking b) {
@@ -20,12 +23,24 @@ class MentorChatsTab extends StatelessWidget {
       builder: (context, threads, _) => PpScreen(
         title: 'Chats',
         children: [
-          for (final t in threads) _ThreadRow(t),
-          const SizedBox(height: 24),
-          Center(
-            child: Text('Chats open once you accept a request.',
-                textAlign: TextAlign.center, style: Pp.t(14, c: Pp.muted)),
-          ),
+          if (threads.isEmpty)
+            PpEmpty(
+              top: 70,
+              icon: Icons.mail_outline_rounded,
+              title: 'No chats yet',
+              text: 'Chats open once you accept a request.',
+              button: 'Check my availability',
+              onButton: () => Navigator.push(
+                  context, MaterialPageRoute(builder: (_) => const AvailabilityScreen())),
+            )
+          else ...[
+            for (final t in threads) _ThreadRow(t),
+            const SizedBox(height: 24),
+            Center(
+              child: Text('Chats open once you accept a request.',
+                  textAlign: TextAlign.center, style: Pp.t(14, c: Pp.muted)),
+            ),
+          ],
         ],
       ),
     );
@@ -64,7 +79,7 @@ class _ThreadRow extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                         style: Pp.t(13, c: Pp.muted)),
                     const SizedBox(height: 2),
-                    Text('${t.course} · ${t.shortSession}',
+                    Text(t.shortSession.isEmpty ? t.course : '${t.course} · ${t.shortSession}',
                         style: Pp.t(12, c: t.unread > 0 ? Pp.blue : Pp.muted)),
                   ],
                 ),
@@ -106,6 +121,7 @@ class MentorChatScreen extends StatefulWidget {
 class _MentorChatScreenState extends State<MentorChatScreen> {
   final _c = TextEditingController();
   final _scroll = ScrollController();
+  bool _uploading = false;
 
   MThread get t => widget.thread;
 
@@ -119,13 +135,13 @@ class _MentorChatScreenState extends State<MentorChatScreen> {
   void _send() {
     final v = _c.text.trim();
     if (v.isEmpty) return;
-    setState(() {
-      t.messages.add(MMessage(v, true));
-      t.last = v;
-      t.time = 'Now';
-    });
-    MentorStore.I.touchThreads();
+    MentorStore.I.send(t, v);
+    setState(() {});
     _c.clear();
+    _scrollToEnd();
+  }
+
+  void _scrollToEnd() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scroll.hasClients) {
         _scroll.animateTo(_scroll.position.maxScrollExtent,
@@ -134,24 +150,85 @@ class _MentorChatScreenState extends State<MentorChatScreen> {
     });
   }
 
+  Future<void> _pickAndSendAttachment() async {
+    if (_uploading || t.readOnly) return;
+    setState(() => _uploading = true);
+    try {
+      final attachment = await ChatAttachmentService.instance.pickAndUpload(context);
+      if (!mounted || attachment == null) return;
+      final caption = _c.text.trim();
+      MentorStore.I.send(t, caption, attachment: attachment);
+      if (caption.isNotEmpty) _c.clear();
+      setState(() {});
+      _scrollToEnd();
+    } catch (e) {
+      if (mounted) ppSnack(context, '$e'.replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => _uploading = false);
+    }
+  }
+
   Widget _bubble(MMessage m, double maxW) => Align(
         alignment: m.mine ? Alignment.centerRight : Alignment.centerLeft,
         child: Container(
           constraints: BoxConstraints(maxWidth: maxW),
           margin: const EdgeInsets.symmetric(vertical: 5),
-          padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 12),
+          padding: m.hasAttachment && m.text.isEmpty && m.attachmentType == 'image'
+              ? const EdgeInsets.all(6)
+              : const EdgeInsets.symmetric(horizontal: 15, vertical: 12),
           decoration: BoxDecoration(
             color: m.mine ? Pp.blue : Colors.white,
             borderRadius: BorderRadius.circular(16),
             border: m.mine ? null : Border.all(color: Pp.line),
           ),
-          child: Text(m.text,
-              style: Pp.t(15, c: m.mine ? Colors.white : Pp.ink, h: 1.3)),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (m.hasAttachment)
+                ChatAttachmentContent(
+                  url: m.attachmentUrl!,
+                  type: m.attachmentType ?? 'pdf',
+                  name: m.attachmentName ?? '',
+                  sizeBytes: m.attachmentSize ?? 0,
+                  mine: m.mine,
+                ),
+              if (m.hasAttachment && m.text.isNotEmpty) const SizedBox(height: 8),
+              if (m.text.isNotEmpty)
+                Text(m.text,
+                    style: Pp.t(15, c: m.mine ? Colors.white : Pp.ink, h: 1.3)),
+            ],
+          ),
         ),
       );
 
+  int _count = 0;
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ValueListenableBuilder<List<MThread>>(
+        valueListenable: MentorStore.I.threads,
+        builder: (context, _, _) {
+          _follow();
+          return _chat(context);
+        },
+      );
+
+  /// Marks new messages as read and scrolls to them.
+  void _follow() {
+    final grew = t.messages.length != _count;
+    _count = t.messages.length;
+    if (!grew && t.unread == 0) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (t.unread > 0) {
+        t.unread = 0;
+        MentorStore.I.touchThreads();
+      }
+      if (grew && _scroll.hasClients) _scroll.jumpTo(_scroll.position.maxScrollExtent);
+    });
+  }
+
+  Widget _chat(BuildContext context) {
     final top = MediaQuery.of(context).padding.top;
     final maxW = (MediaQuery.of(context).size.width - 44) * 0.78;
     final items = <Widget>[];
@@ -163,13 +240,14 @@ class _MentorChatScreenState extends State<MentorChatScreen> {
     );
     for (var i = 0; i < t.messages.length; i++) {
       items.add(_bubble(t.messages[i], maxW));
-      if (i == 1) items.add(chip);
+      if (i == 1 && t.session.isNotEmpty) items.add(chip);
     }
-    if (t.messages.length < 2) items.add(chip);
+    if (t.messages.length < 2 && t.session.isNotEmpty) items.add(chip);
     if (t.messages.isNotEmpty && t.messages.last.mine) {
       items.add(Align(
         alignment: Alignment.centerRight,
-        child: Text('Read', style: Pp.t(12, c: Pp.muted)),
+        child: Text(!MentorStore.I.live ? 'Read' : (t.seenByOther ? 'Seen' : 'Sent'),
+            style: Pp.t(12, c: Pp.muted)),
       ));
     }
     final bottom = MediaQuery.of(context).padding.bottom;
@@ -200,9 +278,26 @@ class _MentorChatScreenState extends State<MentorChatScreen> {
                         children: [
                           Text(t.name, style: Pp.t(17, w: FontWeight.w600, h: 1.2)),
                           Text(
-                              '${t.course} · ${t.readOnly ? 'Session complete' : 'Booking accepted'}',
+                              '${t.course} · ${t.sessionDone ? 'Session complete' : 'Booking accepted'}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                               style: Pp.t(13, c: Pp.muted, h: 1.2)),
                         ],
+                      ),
+                    ),
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                              builder: (_) => ReportPersonScreen(
+                                  name: t.name,
+                                  userId: t.otherId,
+                                  session: '${t.course} · ${t.shortSession}'))),
+                      child: Padding(
+                        padding: const EdgeInsets.only(left: 10, top: 8, bottom: 8),
+                        child: Text('Report',
+                            style: Pp.t(13.5, w: FontWeight.w600, c: Pp.red)),
                       ),
                     ),
                   ],
@@ -227,11 +322,22 @@ class _MentorChatScreenState extends State<MentorChatScreen> {
                 padding: EdgeInsets.fromLTRB(16, 8, 24, 20 + bottom),
                 child: Row(
                   children: [
-                    SizedBox(
-                      width: 48,
-                      height: 54,
-                      child: Center(
-                          child: Text('+', style: Pp.t(26, c: Pp.muted, h: 1))),
+                    GestureDetector(
+                      onTap: _uploading ? null : _pickAndSendAttachment,
+                      child: SizedBox(
+                        width: 48,
+                        height: 54,
+                        child: Center(
+                          child: _uploading
+                              ? const SizedBox(
+                                  width: 20,
+                                  height: 20,
+                                  child: CircularProgressIndicator(
+                                      strokeWidth: 2, color: Pp.blue),
+                                )
+                              : Text('+', style: Pp.t(26, c: Pp.muted, h: 1)),
+                        ),
+                      ),
                     ),
                     Expanded(
                       child: Container(
@@ -288,9 +394,29 @@ class MentorSessionNotes extends StatefulWidget {
 }
 
 class _MentorSessionNotesState extends State<MentorSessionNotes> {
-  final _shared = TextEditingController(
-      text: '• Trees and BFS/DFS basics\n• Practice: level-order traversal\n• Next time: graphs');
-  final _private = TextEditingController(text: 'Revise recursion before the next session.');
+  late final _shared = TextEditingController(
+      text: MentorStore.I.live
+          ? widget.booking.sharedNotes.join('\n')
+          : '• Trees and BFS/DFS basics\n• Practice: level-order traversal\n• Next time: graphs');
+  late final _private = TextEditingController(
+      text: MentorStore.I.live
+          ? widget.booking.privateNotes
+          : 'Revise recursion before the next session.');
+  late final List<String> _files = List<String>.of(widget.booking.noteFiles);
+  bool _uploading = false;
+
+  Future<void> _attach() async {
+    if (_uploading) return;
+    setState(() => _uploading = true);
+    try {
+      final a = await ChatAttachmentService.instance.pickAndUpload(context);
+      if (a != null && mounted) setState(() => _files.add(encodeNoteFile(a)));
+    } catch (e) {
+      if (mounted) ppSnack(context, e.toString().replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => _uploading = false);
+    }
+  }
 
   @override
   void dispose() {
@@ -305,6 +431,13 @@ class _MentorSessionNotesState extends State<MentorSessionNotes> {
     return PpScreen(
       backTitle: 'Session notes',
       fixedBottom: PrimaryBtn('Save notes', onTap: () {
+        b.sharedNotes = [
+          for (final line in _shared.text.split('\n'))
+            if (line.trim().isNotEmpty) line.replaceFirst(RegExp(r'^\s*•\s*'), '').trim()
+        ];
+        b.privateNotes = _private.text.trim();
+        b.noteFiles = List<String>.of(_files);
+        MentorStore.I.touchBookings();
         Navigator.pop(context);
         ppSnack(context, 'Notes saved.');
       }),
@@ -323,22 +456,21 @@ class _MentorSessionNotesState extends State<MentorSessionNotes> {
           child: Text('SHARED WITH THE STUDENT',
               style: Pp.t(13, w: FontWeight.w600, c: Pp.muted)),
         ),
-        PpField(controller: _shared, multiline: true, height: 120),
-        PpCard(
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('bfs-dfs-notes.pdf', style: Pp.t(15, w: FontWeight.w600)),
-                  Text('Shared by you', style: Pp.t(12.5, c: Pp.muted)),
-                ],
-              ),
-              Text('Open', style: Pp.t(15, w: FontWeight.w600, c: Pp.blue)),
-            ],
-          ),
+        PpField(
+            controller: _shared,
+            multiline: true,
+            height: 120,
+            hint: 'Topics covered, practice, next steps'),
+        NoteFileList(
+          files: _files,
+          onRemove: (i) => setState(() => _files.removeAt(i)),
         ),
+        fullW(OutBtn(
+          _uploading ? 'Uploading…' : 'Attach image, video or PDF',
+          kind: OutKind.blue,
+          onTap: _uploading ? null : _attach,
+        )),
+        const SizedBox(height: 12),
         PpField(label: 'My own notes (private)', controller: _private, multiline: true, height: 80),
       ],
     );

@@ -3,19 +3,19 @@
     "platforms": {
       "android": {
         "default": {
-          "projectId": "mad-app-73d09",
-          "appId": "1:416067717311:android:27a535ae9f7359f2555e0a",
+          "projectId": "first-project-deb73",
+          "appId": "1:28227438376:android:7373f2914dbefb7350b21d",
           "fileOutput": "android/app/google-services.json"
         }
       },
       "dart": {
         "lib/firebase_options.dart": {
-          "projectId": "mad-app-73d09",
+          "projectId": "first-project-deb73",
           "configurations": {
-            "android": "1:416067717311:android:27a535ae9f7359f2555e0a",
-            "ios": "1:416067717311:ios:397914aba9584d81555e0a",
-            "web": "1:416067717311:web:6eb30bcd9805f1a4555e0a",
-            "windows": "1:416067717311:web:1b86331f2a816dbf555e0a"
+            "android": "1:28227438376:android:7373f2914dbefb7350b21d",
+            "ios": "1:28227438376:ios:46b32a692c1a3ccf50b21d",
+            "web": "1:28227438376:web:04ec177411a25b4550b21d",
+            "windows": "1:28227438376:web:843b4d7c1b0e2d6350b21d"
           }
         }
       }

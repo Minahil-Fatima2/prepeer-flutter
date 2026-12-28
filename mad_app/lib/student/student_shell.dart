@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../data/student_data.dart';
 import '../auth/auth_service.dart';
+import '../services/notification_router.dart';
 import '../ui/pp.dart';
 import 'student_bookings.dart';
 import 'student_chat.dart';
@@ -24,6 +25,14 @@ class _StudentShellState extends State<StudentShell> {
   void initState() {
     super.initState();
     studentTab.value = 0;
+    NotificationRouter.studentUp = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) => NotificationRouter.apply());
+  }
+
+  @override
+  void dispose() {
+    NotificationRouter.studentUp = false;
+    super.dispose();
   }
 
   @override

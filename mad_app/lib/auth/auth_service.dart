@@ -1,3 +1,4 @@
+import '../admin/admin_service.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -6,6 +7,8 @@ import 'package:flutter/foundation.dart';
 import '../admin/admin_credentials.dart';
 import '../admin/admin_data.dart';
 import '../controllers/app_controller.dart';
+import '../database/local_profile.dart';
+import '../data/live_sync.dart';
 
 /// A signed-in PrePeer user (Firebase Auth account + Firestore profile).
 class AppUser {
@@ -24,8 +27,12 @@ class AppUser {
   final String cgpa;
   final String bio;
   final bool isDemo;
+  final bool banned;
+  final String banReason;
 
   const AppUser({
+    this.banned = false,
+    this.banReason = '',
     required this.id,
     required this.name,
     required this.email,
@@ -42,6 +49,43 @@ class AppUser {
     this.bio = '',
     this.isDemo = false,
   });
+
+  /// What is kept in the phone's local storage (never the password).
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'email': email,
+        'role': role,
+        'isVerified': isVerified,
+        'dept': dept,
+        'semester': semester,
+        'roll': roll,
+        'lastMode': lastMode,
+        'mentorStatus': mentorStatus,
+        'openIn': openIn,
+        'rejectReason': rejectReason,
+        'cgpa': cgpa,
+        'bio': bio,
+        'isDemo': isDemo,
+      };
+
+  factory AppUser.fromJson(Map<String, dynamic> j) => AppUser(
+        id: j['id'] as String,
+        name: (j['name'] as String?) ?? '',
+        email: (j['email'] as String?) ?? '',
+        role: (j['role'] as String?) ?? 'student',
+        isVerified: (j['isVerified'] as bool?) ?? false,
+        dept: (j['dept'] as String?) ?? '',
+        semester: (j['semester'] as String?) ?? '',
+        roll: (j['roll'] as String?) ?? '',
+        lastMode: (j['lastMode'] as String?) ?? 'student',
+        mentorStatus: (j['mentorStatus'] as String?) ?? 'none',
+        openIn: (j['openIn'] as num?)?.toInt() ?? 0,
+        rejectReason: (j['rejectReason'] as String?) ?? '',
+        cgpa: (j['cgpa'] as String?) ?? '',
+        bio: (j['bio'] as String?) ?? '',
+        isDemo: (j['isDemo'] as bool?) ?? false,
+      );
 }
 
 enum LoginStatus { success, noAccount, wrongPassword, wrongRole, notVerified }
@@ -94,7 +138,10 @@ class AuthService {
       case 'network-request-failed':
         return 'No internet connection. Try again.';
       case 'too-many-requests':
-        return 'Too many attempts. Wait a moment and try again.';
+        return 'Too many requests from this network. Please wait a minute and try again.';
+      case 'quota-exceeded':
+      case 'resource-exhausted':
+        return 'Email sending limit reached for now. Please wait a few minutes and try again.';
       case 'requires-recent-login':
         return 'For your safety, log out, log in again, then try once more.';
       case 'permission-denied':
@@ -126,6 +173,8 @@ class AuthService {
       cgpa: (d?['cgpa'] as String?) ?? '',
       bio: (d?['bio'] as String?) ?? '',
       isDemo: (d?['isDemo'] as bool?) ?? false,
+      banned: (d?['banned'] as bool?) ?? false,
+      banReason: (d?['banReason'] as String?) ?? '',
     );
   }
 
@@ -170,7 +219,63 @@ class AuthService {
   // ---------- sign up ----------
   Future<bool> emailExists(String email) async => false;
 
-  Future<void> registerUser({
+  /// Human-readable reason when the last verification email attempt failed.
+  String? lastVerificationError;
+
+  /// Sends a verification email with backoff + jitter on transient or rate-limit
+  /// errors. Returns true if Firebase accepted the send request.
+  Future<bool> _sendVerificationWithRetry(
+    User u, {
+    bool throwOnFailure = false,
+  }) async {
+    const retryableCodes = {
+      'too-many-requests',
+      'quota-exceeded',
+      'resource-exhausted',
+      'network-request-failed',
+      'unavailable',
+      'internal-error',
+    };
+    final maxAttempts = throwOnFailure ? 2 : 3;
+    lastVerificationError = null;
+
+    for (var attempt = 0; attempt < maxAttempts; attempt++) {
+      try {
+        await u.sendEmailVerification();
+        lastVerificationError = null;
+        return true;
+      } on FirebaseAuthException catch (e) {
+        lastVerificationError = _msg(e);
+        if (attempt < maxAttempts - 1 && retryableCodes.contains(e.code)) {
+          // Stagger retries with jitter so concurrent signups on the same IP
+          // do not retry in lockstep.
+          final jitterMs = (u.uid.hashCode.abs() % 1500);
+          final delayMs = (attempt == 0 ? 2000 : 5000) + jitterMs;
+          await Future<void>.delayed(Duration(milliseconds: delayMs));
+          continue;
+        }
+        if (throwOnFailure) throw AuthFailure(lastVerificationError!);
+        return false;
+      } on FirebaseException catch (e) {
+        lastVerificationError = _msg(e);
+        if (attempt < maxAttempts - 1 && retryableCodes.contains(e.code)) {
+          final jitterMs = (u.uid.hashCode.abs() % 1500);
+          final delayMs = (attempt == 0 ? 2000 : 5000) + jitterMs;
+          await Future<void>.delayed(Duration(milliseconds: delayMs));
+          continue;
+        }
+        if (throwOnFailure) throw AuthFailure(lastVerificationError!);
+        return false;
+      }
+    }
+    return false;
+  }
+
+  /// Creates the Firebase Auth + Firestore user record and attempts to send
+  /// the verification email. Returns `true` if the verification email was sent,
+  /// or `false` if the account was created but email sending was rate-limited
+  /// or temporarily unavailable (so the user can still proceed to VerifyEmailScreen).
+  Future<bool> registerUser({
     required String name,
     required String email,
     required String password,
@@ -206,7 +311,7 @@ class AuthService {
         'createdAt': FieldValue.serverTimestamp(),
       };
       await _users.doc(u.uid).set(userData);
-      await u.sendEmailVerification();
+      return await _sendVerificationWithRetry(u);
     } on FirebaseException catch (e) {
       throw AuthFailure(_msg(e));
     }
@@ -225,6 +330,7 @@ class AuthService {
     String? proofFileName,
     String? proofMimeType,
     int? proofSizeBytes,
+    String courseSemester = '',
   }) async {
     final u = _auth.currentUser;
     if (u == null) return;
@@ -240,6 +346,7 @@ class AuthService {
         'roll': p['roll'] ?? '',
         'dept': p['dept'] ?? '',
         'semester': p['semester'] ?? '',
+        'courseSemester': courseSemester,
         'code': code,
         'courseName': courseName,
         'grade': grade,
@@ -255,8 +362,10 @@ class AuthService {
         'createdAt': FieldValue.serverTimestamp(),
       });
 
+      // An approved mentor adding another course stays approved.
+      final approved = p['mentorStatus'] == 'approved';
       final userUpdate = <String, dynamic>{
-        'mentorStatus': 'pending',
+        if (!approved) 'mentorStatus': 'pending',
         if (finalCgpa.isNotEmpty) 'cgpa': finalCgpa,
         if (finalBio.isNotEmpty) 'bio': finalBio,
         'isDemo': false,
@@ -269,7 +378,7 @@ class AuthService {
       }
       await _users.doc(u.uid).set(userUpdate, SetOptions(merge: true));
 
-      AppController.to.updateMentorStatus('pending');
+      if (!approved) AppController.to.updateMentorStatus('pending');
     } on FirebaseException catch (e) {
       throw AuthFailure(_msg(e));
     }
@@ -277,8 +386,22 @@ class AuthService {
 
   // ---------- verify ----------
   Future<void> resendVerification() async {
+    final u = _auth.currentUser;
+    if (u == null) {
+      throw const AuthFailure(
+          'Please log in with your email and password first to resend the verification email.');
+    }
     try {
-      await _auth.currentUser?.sendEmailVerification();
+      await u.reload();
+      final refreshed = _auth.currentUser;
+      if (refreshed == null) {
+        throw const AuthFailure(
+            'Please log in with your email and password first to resend the verification email.');
+      }
+      if (refreshed.emailVerified) return;
+      await _sendVerificationWithRetry(refreshed, throwOnFailure: true);
+    } on AuthFailure {
+      rethrow;
     } on FirebaseException catch (e) {
       throw AuthFailure(_msg(e));
     }
@@ -322,6 +445,7 @@ class AuthService {
       final user = await _load(_auth.currentUser!);
       if (!user.isVerified) return LoginResult(LoginStatus.notVerified, user);
       AppController.to.setUser(user);
+      await LocalProfile.instance.save(user.toJson());
       return LoginResult(LoginStatus.success, user);
     } on FirebaseException catch (e) {
       throw AuthFailure(_msg(e));
@@ -396,16 +520,34 @@ class AuthService {
       final user = await _load(_auth.currentUser!);
       if (user.isVerified) {
         AppController.to.setUser(user);
+        await LocalProfile.instance.save(user.toJson());
         return user;
       }
+      return null;
+    } on FirebaseException catch (e) {
+      // Offline: Firebase still has the login, so open with the saved profile.
+      const offline = {'network-request-failed', 'unavailable', 'deadline-exceeded'};
+      if (offline.contains(e.code)) return _cachedUser();
       return null;
     } catch (_) {
       return null;
     }
   }
 
+  Future<AppUser?> _cachedUser() async {
+    final saved = await LocalProfile.instance.load();
+    final uid = _auth.currentUser?.uid;
+    if (saved == null || uid == null || saved['id'] != uid) return null;
+    final user = AppUser.fromJson(saved);
+    if (!user.isVerified) return null;
+    AppController.to.setUser(user);
+    return user;
+  }
+
   Future<void> clearSession() async {
+    LiveSync.I.stop();
     if (isReady) await _auth.signOut();
+    await LocalProfile.instance.clear();
     AppController.to.clear();
   }
 
@@ -432,15 +574,49 @@ class AuthService {
     }
   }
 
-  /// Deletes the profile and the Firebase account (blocked for `isDemo: true`).
-  Future<void> deleteUser(String userId) async {
+  /// Deletes the account for good (blocked for `isDemo: true`): asks for the
+  /// password again, cancels open sessions, then removes the public mentor
+  /// profile, the Firestore profile and the Firebase account.
+  Future<void> deleteUser(String userId, {String password = ''}) async {
+    final u = _auth.currentUser;
     try {
       final snap = await _users.doc(userId).get();
       if (snap.exists && (snap.data()?['isDemo'] as bool? ?? false)) {
         throw const AuthFailure('Demo accounts are protected and cannot be deleted.');
       }
+      if (u != null && u.email != null) {
+        try {
+          await u.reauthenticateWithCredential(
+              EmailAuthProvider.credential(email: u.email!, password: password));
+        } on FirebaseAuthException catch (e) {
+          if (e.code == 'wrong-password' || e.code == 'invalid-credential') {
+            throw const AuthFailure('That password is not correct.');
+          }
+          rethrow;
+        }
+      }
+      LiveSync.I.stop();
+      for (final side in const [
+        ('studentId', 'studentCancelled'),
+        ('mentorId', 'mentorCancelled'),
+      ]) {
+        final q = await _db.collection('bookings').where(side.$1, isEqualTo: userId).get();
+        for (final b in q.docs) {
+          final s = b.data()['status'];
+          if (s == 'pending' || s == 'accepted') {
+            await b.reference.update({
+              'status': side.$2,
+              'timeProposed': false,
+              'cancelReason': 'Account deleted',
+              'updatedAt': Timestamp.now(),
+            });
+          }
+        }
+      }
+      await _db.collection('mentors').doc(userId).delete();
       await _users.doc(userId).delete();
-      await _auth.currentUser?.delete();
+      await u?.delete();
+      await LocalProfile.instance.clear();
       AppController.to.clear();
     } on FirebaseException catch (e) {
       throw AuthFailure(_msg(e));
@@ -576,6 +752,8 @@ class AuthService {
           semester: (d['semester'] as String?) ?? '',
           mentorStatus: (d['mentorStatus'] as String?) ?? 'none',
           isDemo: (d['isDemo'] as bool?) ?? false,
+          banned: (d['banned'] as bool?) ?? false,
+          warnings: (d['warnings'] as List?)?.length ?? 0,
         );
       }).toList();
     } on FirebaseException catch (e) {
@@ -592,13 +770,19 @@ class AuthService {
   }) async {
     if (app.docId == null || app.isDemo) return; // demo data stays local
     try {
+      // Rejecting an extra course must not remove an already approved mentor.
+      var keep = false;
+      if (!approved && app.uid != null) {
+        final others = await _apps.where('uid', isEqualTo: app.uid).get();
+        keep = others.docs.any((d) => d.id != app.docId && d.data()['status'] == 'approved');
+      }
       final batch = _db.batch();
       batch.update(_apps.doc(app.docId), {
         'status': approved ? 'approved' : 'rejected',
         'reason': reason,
         'decidedAt': FieldValue.serverTimestamp(),
       });
-      if (app.uid != null) {
+      if (app.uid != null && !keep) {
         batch.set(
             _users.doc(app.uid),
             {
@@ -608,6 +792,10 @@ class AuthService {
             SetOptions(merge: true));
       }
       await batch.commit();
+      // Students can find the mentor right away.
+      if (approved && app.uid != null) {
+        await AdminService(_db).publishMentor(app.uid!, newApplication: app.docId);
+      }
     } on FirebaseException catch (e) {
       throw AuthFailure(_msg(e));
     }

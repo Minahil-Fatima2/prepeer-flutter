@@ -1,11 +1,16 @@
+import 'main.dart' show PrePeerFlow;
+import 'shared/report_screens.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 
 import 'admin/admin_screens.dart';
+import 'data/live_sync.dart';
 import 'data/student_data.dart';
 import 'auth/auth_service.dart';
 import 'mentor/mentor_data.dart';
 import 'mentor/mentor_onboarding.dart';
 import 'mentor/mentor_shell.dart';
+import 'services/fcm_service.dart';
 import 'shared/settings_shared.dart' show AppPrefs;
 import 'student/student_shell.dart';
 
@@ -74,6 +79,14 @@ class ModeGateState extends State<ModeGate> {
     if (u.rejectReason.isNotEmpty) MentorStore.I.rejectReason = u.rejectReason;
     AppPrefs.openIn = u.openIn;
     StudentStore.I.load(u);
+    // A real account sees only its own data from Firestore.
+    if (AuthService.instance.isSignedIn && u.role != 'admin' && !u.banned) {
+      LiveSync.I.start(u, FirebaseFirestore.instance);
+      FcmService.instance.bindUser(u.id);
+    } else if (AuthService.instance.isSignedIn && u.role == 'admin') {
+      FcmService.instance.bindUser(u.id);
+    }
+    LiveSync.I.banned.addListener(_onBanned);
     if (u.openIn == 1) {
       _mode = AppMode.student;
     } else if (u.openIn == 2) {
@@ -85,8 +98,18 @@ class ModeGateState extends State<ModeGate> {
     }
   }
 
+  /// Closes any open screen when the admin blocks the account mid-session.
+  void _onBanned() {
+    if (!mounted) return;
+    if (LiveSync.I.banned.value != null) {
+      Navigator.of(context).popUntil((r) => r.isFirst);
+    }
+    setState(() {});
+  }
+
   @override
   void dispose() {
+    LiveSync.I.banned.removeListener(_onBanned);
     MentorStore.I.approval.removeListener(_saveApproval);
     super.dispose();
   }
@@ -125,6 +148,19 @@ class ModeGateState extends State<ModeGate> {
   @override
   Widget build(BuildContext context) {
     if (widget.user.role == 'admin') return const AdminShell();
+    final blocked =
+        LiveSync.I.banned.value ?? (widget.user.banned ? widget.user.banReason : null);
+    if (blocked != null) {
+      return BlockedAccountScreen(
+        reason: blocked,
+        onLogout: () async {
+          final nav = Navigator.of(context);
+          await AuthService.instance.clearSession();
+          nav.pushAndRemoveUntil(
+              MaterialPageRoute(builder: (_) => const PrePeerFlow()), (_) => false);
+        },
+      );
+    }
     return _mode == AppMode.mentor
         ? MentorShell(key: const ValueKey('mentor'), user: widget.user)
         : StudentShell(key: const ValueKey('student'), user: widget.user);

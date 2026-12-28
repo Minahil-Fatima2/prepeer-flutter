@@ -6,6 +6,8 @@ import '../mentor/mentor_verification_service.dart';
 import '../screens/verify_email_screen.dart';
 import '../shared/settings_shared.dart';
 import '../ui/pp.dart';
+import '../utils/university_programs.dart';
+import '../widgets/program_picker_field.dart';
 
 /// Sign up step 2 (Mentor): Add a course you passed + verification proof.
 class SignupMentorCourseScreen extends StatefulWidget {
@@ -26,19 +28,9 @@ class SignupMentorCourseScreen extends StatefulWidget {
 }
 
 class _SignupMentorCourseScreenState extends State<SignupMentorCourseScreen> {
-  static const _departments = [
-    'Computer Science',
-    'Software Eng.',
-    'Electrical',
-    'Business',
-    'Mathematics',
-    'Physics',
-  ];
-
   static const _grades = ['A', 'A-', 'B+', 'B', 'B-', 'C+', 'C'];
 
-  String _dept = 'Computer Science';
-  final _codeCtrl = TextEditingController();
+  final _deptCtrl = TextEditingController(text: UniversityPrograms.defaultProgram);
   final _courseNameCtrl = TextEditingController();
   String _grade = 'A';
   final _teacherCtrl = TextEditingController();
@@ -51,34 +43,13 @@ class _SignupMentorCourseScreenState extends State<SignupMentorCourseScreen> {
 
   @override
   void dispose() {
-    _codeCtrl.dispose();
+    _deptCtrl.dispose();
     _courseNameCtrl.dispose();
     _teacherCtrl.dispose();
     _cgpaCtrl.dispose();
     _bioCtrl.dispose();
     _rollCtrl.dispose();
     super.dispose();
-  }
-
-  void _pickDepartment() {
-    showPpSheet<void>(context, (ctx) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          sheetTitle('Select Department'),
-          ..._departments.map((d) => ListTile(
-                title: Text(d, style: Pp.t(15)),
-                trailing: _dept == d
-                    ? const Icon(Icons.check, color: Pp.blue)
-                    : null,
-                onTap: () {
-                  setState(() => _dept = d);
-                  Navigator.pop(ctx);
-                },
-              )),
-        ],
-      );
-    });
   }
 
   void _pickGrade() {
@@ -135,11 +106,11 @@ class _SignupMentorCourseScreenState extends State<SignupMentorCourseScreen> {
 
   Future<void> _createAccount() async {
     if (_busy) return;
-    final code = _codeCtrl.text.trim().toUpperCase();
+    final dept = _deptCtrl.text.trim();
     final courseName = _courseNameCtrl.text.trim();
     final teacher = _teacherCtrl.text.trim();
-    if (code.isEmpty) {
-      ppSnack(context, 'Please enter a course code.');
+    if (dept.isEmpty) {
+      ppSnack(context, 'Please select or enter your program / department.');
       return;
     }
     if (courseName.isEmpty) {
@@ -182,12 +153,12 @@ class _SignupMentorCourseScreenState extends State<SignupMentorCourseScreen> {
       final uploaded =
           await MentorVerificationService.instance.uploadProof(_proofFile!);
 
-      await AuthService.instance.registerUser(
+      final emailSent = await AuthService.instance.registerUser(
         name: widget.name,
         email: widget.email,
         password: widget.password,
         role: 'mentor',
-        dept: _dept,
+        dept: dept,
         semester: '4',
         roll: _rollCtrl.text.trim(),
         cgpa: _cgpaCtrl.text.trim(),
@@ -195,7 +166,7 @@ class _SignupMentorCourseScreenState extends State<SignupMentorCourseScreen> {
       );
 
       await AuthService.instance.submitMentorApplication(
-        code: code,
+        code: '',
         courseName: courseName,
         grade: _grade,
         teacher: teacher,
@@ -210,7 +181,7 @@ class _SignupMentorCourseScreenState extends State<SignupMentorCourseScreen> {
       MentorStore.I.courses.value = [
         ...MentorStore.I.courses.value,
         MCourse(
-          code,
+          '',
           courseName,
           teacher: teacher,
           grade: _grade,
@@ -225,6 +196,7 @@ class _SignupMentorCourseScreenState extends State<SignupMentorCourseScreen> {
           builder: (_) => VerifyEmailScreen(
             email: widget.email,
             isMentor: true,
+            initialEmailSent: emailSent,
           ),
         ),
       );
@@ -279,40 +251,18 @@ class _SignupMentorCourseScreenState extends State<SignupMentorCourseScreen> {
         ),
         const SizedBox(height: 20),
 
-        PpField(
-          label: 'Department',
-          text: _dept,
-          readOnly: true,
-          onTap: _pickDepartment,
-          suffix: const Icon(Icons.arrow_drop_down, color: Pp.muted),
-        ),
+        ProgramPickerField(controller: _deptCtrl),
         PpField(
           label: 'Roll number (optional)',
           controller: _rollCtrl,
           hint: 'FA24-BCS-165',
         ),
-        Row(
-          children: [
-            Expanded(
-              flex: 3,
-              child: PpField(
-                label: 'Course code',
-                controller: _codeCtrl,
-                hint: 'CS-201',
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              flex: 2,
-              child: PpField(
-                label: 'Grade',
-                text: _grade,
-                readOnly: true,
-                onTap: _pickGrade,
-                suffix: const Icon(Icons.arrow_drop_down, color: Pp.muted),
-              ),
-            ),
-          ],
+        PpField(
+          label: 'Grade',
+          text: _grade,
+          readOnly: true,
+          onTap: _pickGrade,
+          suffix: const Icon(Icons.arrow_drop_down, color: Pp.muted),
         ),
         PpField(
           label: 'Course name',

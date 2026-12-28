@@ -49,8 +49,6 @@ class CourseDetailScreen extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              CodeChip(c.code),
-              const SizedBox(height: 6),
               Text(c.name, style: Pp.t(26, w: FontWeight.w700, h: 1.2)),
               const SizedBox(height: 4),
               Text('Teacher: ${c.teacher} · Semester taken: ${c.semester}',
@@ -61,7 +59,8 @@ class CourseDetailScreen extends StatelessWidget {
                 runSpacing: 6,
                 children: [
                   PpChip('Grade: ${c.grade}', kind: ChipKind.yellow, fontSize: 12.5),
-                  PpChip('Tutor gender: ${t.gender}', fontSize: 12.5),
+                  if (t.gender.isNotEmpty)
+                    PpChip('Tutor gender: ${t.gender}', fontSize: 12.5),
                 ],
               ),
             ],
@@ -80,7 +79,7 @@ class CourseDetailScreen extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(t.name, style: Pp.t(16, w: FontWeight.w700)),
-                    Text('★ ${t.rating} · ${t.reviews} reviews',
+                    Text('${t.stars} · ${t.reviews} reviews',
                         style: Pp.t(13, c: Pp.muted)),
                     const SizedBox(height: 2),
                     Text(t.bio,
@@ -108,6 +107,9 @@ class CourseDetailScreen extends StatelessWidget {
           child: Text('Weekly recurring. Pick a slot and a date to book.',
               style: Pp.t(13.5, c: Pp.muted)),
         ),
+        if (t.slots.isEmpty)
+          Text('No weekly times yet. Tap "Request a session" to suggest one.',
+              style: Pp.t(14, c: Pp.muted)),
         for (final s in t.slots) _slot(context, s),
       ],
     );
@@ -154,7 +156,7 @@ class TutorProfileScreen extends StatelessWidget {
               Text.rich(
                 TextSpan(children: [
                   TextSpan(
-                      text: '★ ${t.rating}',
+                      text: t.stars,
                       style: Pp.t(14, w: FontWeight.w700)),
                   TextSpan(
                       text: t.verified
@@ -207,8 +209,6 @@ class TutorProfileScreen extends StatelessWidget {
             ),
             child: Row(
               children: [
-                CodeChip(c.code),
-                const SizedBox(width: 10),
                 Expanded(
                     child: Text(c.name, style: Pp.t(14.5, w: FontWeight.w600))),
                 const SizedBox(width: 8),

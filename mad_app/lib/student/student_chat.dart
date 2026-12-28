@@ -1,3 +1,5 @@
+import '../shared/chat_attachment.dart';
+import '../shared/report_screens.dart';
 import 'package:flutter/material.dart';
 
 import '../data/student_data.dart';
@@ -145,6 +147,7 @@ class StudentChatScreen extends StatefulWidget {
 class _StudentChatScreenState extends State<StudentChatScreen> {
   final _c = TextEditingController();
   final _scroll = ScrollController();
+  bool _uploading = false;
 
   SThread get t => widget.thread;
 
@@ -161,6 +164,10 @@ class _StudentChatScreenState extends State<StudentChatScreen> {
     StudentStore.I.send(t, v);
     setState(() {});
     _c.clear();
+    _scrollToEnd();
+  }
+
+  void _scrollToEnd() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scroll.hasClients) {
         _scroll.animateTo(_scroll.position.maxScrollExtent,
@@ -169,24 +176,85 @@ class _StudentChatScreenState extends State<StudentChatScreen> {
     });
   }
 
+  Future<void> _pickAndSendAttachment() async {
+    if (_uploading || t.readOnly) return;
+    setState(() => _uploading = true);
+    try {
+      final attachment = await ChatAttachmentService.instance.pickAndUpload(context);
+      if (!mounted || attachment == null) return;
+      final caption = _c.text.trim();
+      StudentStore.I.send(t, caption, attachment: attachment);
+      if (caption.isNotEmpty) _c.clear();
+      setState(() {});
+      _scrollToEnd();
+    } catch (e) {
+      if (mounted) ppSnack(context, '$e'.replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => _uploading = false);
+    }
+  }
+
   Widget _bubble(SMsg m, double maxW) => Align(
     alignment: m.mine ? Alignment.centerRight : Alignment.centerLeft,
     child: Container(
       constraints: BoxConstraints(maxWidth: maxW),
       margin: const EdgeInsets.symmetric(vertical: 5),
-      padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 12),
+      padding: m.hasAttachment && m.text.isEmpty && m.attachmentType == 'image'
+          ? const EdgeInsets.all(6)
+          : const EdgeInsets.symmetric(horizontal: 15, vertical: 12),
       decoration: BoxDecoration(
         color: m.mine ? Pp.blue : Colors.white,
         borderRadius: BorderRadius.circular(16),
         border: m.mine ? null : Border.all(color: Pp.line),
       ),
-      child: Text(m.text,
-          style: Pp.t(15, c: m.mine ? Colors.white : Pp.ink, h: 1.3)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (m.hasAttachment)
+            ChatAttachmentContent(
+              url: m.attachmentUrl!,
+              type: m.attachmentType ?? 'pdf',
+              name: m.attachmentName ?? '',
+              sizeBytes: m.attachmentSize ?? 0,
+              mine: m.mine,
+            ),
+          if (m.hasAttachment && m.text.isNotEmpty) const SizedBox(height: 8),
+          if (m.text.isNotEmpty)
+            Text(m.text,
+                style: Pp.t(15, c: m.mine ? Colors.white : Pp.ink, h: 1.3)),
+        ],
+      ),
     ),
   );
 
+  int _count = 0;
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ValueListenableBuilder<List<SThread>>(
+    valueListenable: StudentStore.I.threads,
+    builder: (context, _, _) {
+      _follow();
+      return _chat(context);
+    },
+  );
+
+  /// Marks new messages as read and scrolls to them.
+  void _follow() {
+    final grew = t.messages.length != _count;
+    _count = t.messages.length;
+    if (!grew && t.unread == 0) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (t.unread > 0) {
+        t.unread = 0;
+        StudentStore.I.touchThreads();
+      }
+      if (grew && _scroll.hasClients) _scroll.jumpTo(_scroll.position.maxScrollExtent);
+    });
+  }
+
+  Widget _chat(BuildContext context) {
     final top = MediaQuery.of(context).padding.top;
     final bottom = MediaQuery.of(context).padding.bottom;
     final maxW = (MediaQuery.of(context).size.width - 44) * 0.78;
@@ -203,7 +271,8 @@ class _StudentChatScreenState extends State<StudentChatScreen> {
     if (t.messages.isNotEmpty && t.messages.last.mine) {
       items.add(Align(
         alignment: Alignment.centerRight,
-        child: Text('Read', style: Pp.t(12, c: Pp.muted)),
+        child: Text(!StudentStore.I.live ? 'Read' : (t.seenByOther ? 'Seen' : 'Sent'),
+            style: Pp.t(12, c: Pp.muted)),
       ));
     }
     return DefaultTextStyle(
@@ -237,7 +306,7 @@ class _StudentChatScreenState extends State<StudentChatScreen> {
                                 Text(t.name,
                                     style: Pp.t(17, w: FontWeight.w600, h: 1.2)),
                                 Text(
-                                    '${t.course} · ${t.readOnly ? 'Session complete' : 'Booking accepted'}',
+                                    '${t.course} · ${t.sessionDone ? 'Session complete' : 'Booking accepted'}',
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: Pp.t(13, c: Pp.muted, h: 1.2)),
@@ -250,7 +319,11 @@ class _StudentChatScreenState extends State<StudentChatScreen> {
                   ),
                   GestureDetector(
                     behavior: HitTestBehavior.opaque,
-                    onTap: () => showChatMenuSheet(context, t),
+                    onTap: () => showChatMenuSheet(
+                      context,
+                      t,
+                      onShareAttachment: t.readOnly ? null : _pickAndSendAttachment,
+                    ),
                     child: const Padding(
                       padding: EdgeInsets.all(8),
                       child: Icon(Icons.more_horiz_rounded, size: 26, color: Pp.ink),
@@ -282,12 +355,20 @@ class _StudentChatScreenState extends State<StudentChatScreen> {
                 child: Row(
                   children: [
                     GestureDetector(
-                      onTap: () => ppSnack(context, 'File sharing will be available soon.'),
+                      onTap: _uploading ? null : _pickAndSendAttachment,
                       child: SizedBox(
                         width: 48,
                         height: 54,
                         child: Center(
-                            child: Text('+', style: Pp.t(26, c: Pp.muted, h: 1))),
+                          child: _uploading
+                              ? const SizedBox(
+                                  width: 20,
+                                  height: 20,
+                                  child: CircularProgressIndicator(
+                                      strokeWidth: 2, color: Pp.blue),
+                                )
+                              : Text('+', style: Pp.t(26, c: Pp.muted, h: 1)),
+                        ),
                       ),
                     ),
                     Expanded(
@@ -337,7 +418,11 @@ class _StudentChatScreenState extends State<StudentChatScreen> {
 }
 
 // ------------------------------------------------------------- chat menu
-Future<void> showChatMenuSheet(BuildContext context, SThread t) {
+Future<void> showChatMenuSheet(
+  BuildContext context,
+  SThread t, {
+  VoidCallback? onShareAttachment,
+}) {
   final tutor = StudentStore.I.tutorById(t.tutorId);
 
   Widget row(String label, VoidCallback onTap, {Color c = Pp.ink}) => GestureDetector(
@@ -366,7 +451,11 @@ Future<void> showChatMenuSheet(BuildContext context, SThread t) {
         }),
         row('Share a file or note', () {
           Navigator.pop(ctx);
-          ppSnack(context, 'File sharing will be available soon.');
+          if (onShareAttachment != null) {
+            onShareAttachment();
+          } else {
+            ppSnack(context, 'Chat is read-only.');
+          }
         }),
         row(t.muted ? 'Unmute chat' : 'Mute chat', () {
           t.muted = !t.muted;
@@ -393,56 +482,17 @@ Future<void> showChatMenuSheet(BuildContext context, SThread t) {
 }
 
 // ---------------------------------------------------------------- report
-class ReportUserScreen extends StatefulWidget {
+class ReportUserScreen extends StatelessWidget {
   final STutor tutor;
   const ReportUserScreen({super.key, required this.tutor});
 
   @override
-  State<ReportUserScreen> createState() => _ReportUserScreenState();
-}
-
-class _ReportUserScreenState extends State<ReportUserScreen> {
-  static const _reasons = [
-    'Inappropriate messages',
-    "Didn't show up",
-    'Fake grades or profile',
-    'Spam',
-    'Something else',
-  ];
-  int _sel = 1;
-  final _details = TextEditingController();
-
-  @override
-  void dispose() {
-    _details.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    return PpScreen(
-      backTitle: 'Report',
-      fixedBottom: PrimaryBtn('Submit report', onTap: () {
-        ppSnack(context, 'Report sent. Thank you.');
-        Navigator.pop(context);
-      }),
-      children: [
-        Padding(
-          padding: const EdgeInsets.only(bottom: 14),
-          child: Text(
-              'Tell us what happened with ${widget.tutor.name}. We review every report.',
-              style: Pp.t(14.5, c: Pp.muted)),
-        ),
-        PpRadioList(
-            items: _reasons, selected: _sel, onSelect: (i) => setState(() => _sel = i)),
-        const SizedBox(height: 6),
-        PpField(
-          label: 'Details (optional)',
-          controller: _details,
-          multiline: true,
-          height: 100,
-        ),
-      ],
+    final mine = StudentStore.I.bookings.value.where((b) => b.tutor.id == tutor.id);
+    return ReportPersonScreen(
+      name: tutor.name,
+      userId: tutor.isDemo ? '' : tutor.id,
+      session: mine.isEmpty ? '' : '${mine.first.course.name} · ${mine.first.date}',
     );
   }
 }

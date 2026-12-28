@@ -84,7 +84,10 @@ class AvailabilityScreen extends StatelessWidget {
           PpCard(
             color: Pp.info,
             bottom: 12,
-            child: Text('Booked slots are hidden from students automatically.',
+            child: Text(
+                store.live
+                    ? 'Changes are saved right away. You get a warning if two sessions clash.'
+                    : 'Booked slots are hidden from students automatically.',
                 style: Pp.t(13.5)),
           ),
           OutBtn('+ Add slot', kind: OutKind.blue, onTap: () => showAddSlotSheet(context)),

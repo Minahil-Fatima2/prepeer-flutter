@@ -4,6 +4,8 @@ import '../auth/auth_service.dart';
 import '../screens/verify_email_screen.dart';
 import '../shared/settings_shared.dart';
 import '../ui/pp.dart';
+import '../utils/university_programs.dart';
+import '../widgets/program_picker_field.dart';
 
 /// Sign up step 2 (Student): Tell us about your studies.
 /// Page 6 of the PrePeer complete app flow.
@@ -26,48 +28,19 @@ class SignupStudentDetailsScreen extends StatefulWidget {
 
 class _SignupStudentDetailsScreenState
     extends State<SignupStudentDetailsScreen> {
-  static const _departments = [
-    'Computer Science',
-    'Software Eng.',
-    'Electrical',
-    'Business',
-    'Mathematics',
-    'Physics',
-  ];
-
   static const _semesters = ['1', '2', '3', '4', '5', '6', '7', '8'];
 
-  String _dept = 'Computer Science';
+  final _deptCtrl = TextEditingController(text: UniversityPrograms.defaultProgram);
   String _semester = '4';
-  final _rollCtrl = TextEditingController(text: 'FA24-BCS-165');
+  final _rollCtrl = TextEditingController();
   bool _agreed = true;
   bool _busy = false;
 
   @override
   void dispose() {
+    _deptCtrl.dispose();
     _rollCtrl.dispose();
     super.dispose();
-  }
-
-  void _pickDepartment() {
-    showPpSheet<void>(context, (ctx) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          sheetTitle('Select Department'),
-          ..._departments.map((d) => ListTile(
-                title: Text(d, style: Pp.t(15)),
-                trailing: _dept == d
-                    ? const Icon(Icons.check, color: Pp.blue)
-                    : null,
-                onTap: () {
-                  setState(() => _dept = d);
-                  Navigator.pop(ctx);
-                },
-              )),
-        ],
-      );
-    });
   }
 
   void _pickSemester() {
@@ -113,6 +86,11 @@ class _SignupStudentDetailsScreenState
 
   Future<void> _createAccount() async {
     if (_busy) return;
+    final dept = _deptCtrl.text.trim();
+    if (dept.isEmpty) {
+      ppSnack(context, 'Please select or enter your program / department.');
+      return;
+    }
     if (!_agreed) {
       ppSnack(context, 'Please agree to the Terms and Privacy policy.');
       return;
@@ -120,12 +98,12 @@ class _SignupStudentDetailsScreenState
 
     setState(() => _busy = true);
     try {
-      await AuthService.instance.registerUser(
+      final emailSent = await AuthService.instance.registerUser(
         name: widget.name,
         email: widget.email,
         password: widget.password,
         role: 'student',
-        dept: _dept,
+        dept: dept,
         semester: _semester,
         roll: _rollCtrl.text.trim(),
       );
@@ -137,6 +115,7 @@ class _SignupStudentDetailsScreenState
           builder: (_) => VerifyEmailScreen(
             email: widget.email,
             isMentor: false,
+            initialEmailSent: emailSent,
           ),
         ),
       );
@@ -192,14 +171,8 @@ class _SignupStudentDetailsScreenState
         ),
         const SizedBox(height: 24),
 
-        // Department field
-        PpField(
-          label: 'Department',
-          text: _dept,
-          readOnly: true,
-          onTap: _pickDepartment,
-          suffix: const Icon(Icons.arrow_drop_down, color: Pp.muted),
-        ),
+        // Department / Program field (dropdown + custom input)
+        ProgramPickerField(controller: _deptCtrl),
 
         // Semester field
         PpField(

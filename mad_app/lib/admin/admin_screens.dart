@@ -1,3 +1,4 @@
+import 'admin_service.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -22,11 +23,16 @@ class _AdminShellState extends State<AdminShell> {
   @override
   void initState() {
     super.initState();
-    if (AuthService.instance.isSignedIn) {
-      AdminStore.I.loadFromFirebase().catchError((Object e) {
-        if (mounted) ppSnack(context, 'Could not load applications: $e');
-      });
-    }
+    _reload();
+  }
+
+  void _reload() {
+    if (!AuthService.instance.isSignedIn) return;
+    AdminStore.I.loadFromFirebase().catchError((Object e) {
+      if (mounted) {
+        ppSnack(context, 'Could not load. Publish the latest firestore.rules. ($e)');
+      }
+    });
   }
 
   @override
@@ -48,7 +54,10 @@ class _AdminShellState extends State<AdminShell> {
           PpTabBar(
             items: const ['Approvals', 'Reports', 'Users'],
             active: _tab,
-            onTap: (i) => setState(() => _tab = i),
+            onTap: (i) {
+              setState(() => _tab = i);
+              _reload();
+            },
           ),
         ],
       ),
@@ -148,7 +157,8 @@ class _AdminApprovalsTabState extends State<AdminApprovalsTab> {
                           '${a.dept} · Semester ${a.semester}${a.cgpa.isNotEmpty ? ' · CGPA ${a.cgpa}' : ''}',
                           style: Pp.t(13, c: Pp.muted)),
                     ),
-                    CodeChip('${a.code} · Grade ${a.grade}'),
+                    PpChip('${a.courseName} · Grade ${a.grade}',
+                        kind: ChipKind.blue, fontSize: 12),
                     if (a.status == AppStatus.pending) ...[
                       const SizedBox(height: 12),
                       fullW(OutBtn('Review',
@@ -231,16 +241,7 @@ class ReviewApplicationScreen extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                children: [
-                  CodeChip(app.code),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(app.courseName,
-                        style: Pp.t(15, w: FontWeight.w600)),
-                  ),
-                ],
-              ),
+              Text(app.courseName, style: Pp.t(15, w: FontWeight.w600)),
               const SizedBox(height: 6),
               Text(
                   'Claimed grade: ${app.grade} · Teacher: ${app.teacher}${app.cgpa.isNotEmpty ? ' · CGPA: ${app.cgpa}' : ''}',
@@ -375,7 +376,10 @@ class _AdminReportsTabState extends State<AdminReportsTab> {
                     ),
                     Padding(
                       padding: const EdgeInsets.only(top: 2, bottom: 10),
-                      child: Text('Reported by ${r.by} · Against ${r.against}',
+                      child: Text(
+                          'Reported by ${r.by} · Against ${r.against}'
+                          '${r.proofUrls.isEmpty ? '' : ' · ${r.proofUrls.length} screenshot${r.proofUrls.length == 1 ? '' : 's'}'}'
+                          '${r.proofRequested ? ' · Waiting for proof' : ''}',
                           style: Pp.t(13, c: Pp.muted)),
                     ),
                     if (r.resolved)
@@ -397,42 +401,111 @@ class _AdminReportsTabState extends State<AdminReportsTab> {
   }
 }
 
-/// Report details
-class ReportDetailsScreen extends StatelessWidget {
+/// Report details: proof, then warn, block, ask for proof or dismiss.
+class ReportDetailsScreen extends StatefulWidget {
   final UserReport report;
   const ReportDetailsScreen({super.key, required this.report});
 
-  void _resolve(BuildContext context, String outcome, String message) {
-    report.resolved = true;
-    report.outcome = outcome;
-    AdminStore.I.touchReports();
-    Navigator.pop(context);
-    ppSnack(context, message);
+  @override
+  State<ReportDetailsScreen> createState() => _ReportDetailsScreenState();
+}
+
+class _ReportDetailsScreenState extends State<ReportDetailsScreen> {
+  UserReport get r => widget.report;
+  bool _busy = false;
+
+  /// Saves to Firestore (real reports) and then updates the list.
+  Future<void> _act(Future<void> Function(AdminService admin) save, VoidCallback local,
+      String message) async {
+    if (_busy) return;
+    _busy = true;
+    final messenger = ScaffoldMessenger.of(context);
+    final nav = Navigator.of(context);
+    try {
+      if (r.id.isNotEmpty) await save(AdminService());
+      local();
+      AdminStore.I.touchReports();
+      if (nav.canPop()) nav.pop();
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(message)));
+    } catch (e) {
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text('Could not save: $e')));
+    } finally {
+      _busy = false;
+    }
+  }
+
+  void _resolve(Future<void> Function(AdminService) save, String outcome, String message) =>
+      _act(save, () {
+        r.resolved = true;
+        r.outcome = outcome;
+      }, message);
+
+  Future<void> _confirmBlock() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Block ${r.against}?', style: Pp.t(18, w: FontWeight.w700)),
+        content: Text(
+            'They can no longer use PrePeer and their open sessions are cancelled. You can unblock them in Users.',
+            style: Pp.t(14.5, c: Pp.muted)),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Block')),
+        ],
+      ),
+    );
+    if (ok == true && mounted) {
+      _resolve((a) => a.block(r), 'Blocked', '${r.against} was blocked.');
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final r = report;
+    final person = r.id.isEmpty || r.againstId.isNotEmpty;
     return PpScreen(
       backTitle: 'Report',
-      fixedBottom: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          btnRow([
-            OutBtn('Warn user',
-                kind: OutKind.blue,
-                onTap: () => _resolve(context, 'Warning sent', '${r.against} was warned.')),
-            OutBtn('Suspend',
-                kind: OutKind.red,
-                onTap: () => _resolve(context, 'Suspended', '${r.against} was suspended.')),
-          ]),
-          const SizedBox(height: 12),
-          GestureDetector(
-            onTap: () => _resolve(context, 'Dismissed', 'Report dismissed.'),
-            child: Text('Dismiss report', style: Pp.t(15, w: FontWeight.w600, c: Pp.muted)),
-          ),
-        ],
-      ),
+      fixedBottom: r.resolved
+          ? null
+          : Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (person)
+                  btnRow([
+                    OutBtn('Warn user',
+                        kind: OutKind.blue,
+                        onTap: () => _resolve(
+                            (a) => a.warn(r), 'Warning sent', '${r.against} was warned.')),
+                    OutBtn('Block user', kind: OutKind.red, onTap: _confirmBlock),
+                  ])
+                else
+                  fullW(OutBtn('Mark as solved',
+                      kind: OutKind.blue,
+                      onTap: () => _resolve(
+                          (a) => a.dismiss(r), 'Dismissed', 'Report closed.'))),
+                const SizedBox(height: 12),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                  children: [
+                    GestureDetector(
+                      onTap: () => _act((a) => a.requestProof(r),
+                          () => r.proofRequested = true, 'Asked ${r.by} to send proof.'),
+                      child: Text('Ask for proof',
+                          style: Pp.t(15, w: FontWeight.w600, c: Pp.blue)),
+                    ),
+                    GestureDetector(
+                      onTap: () => _resolve(
+                          (a) => a.dismiss(r), 'Dismissed', 'Report dismissed.'),
+                      child: Text('Dismiss report',
+                          style: Pp.t(15, w: FontWeight.w600, c: Pp.muted)),
+                    ),
+                  ],
+                ),
+              ],
+            ),
       children: [
         PpCard(
           child: Column(
@@ -458,9 +531,75 @@ class ReportDetailsScreen extends StatelessWidget {
             ],
           ),
         ),
+        PpCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Proof', style: Pp.t(13, c: Pp.muted)),
+              if (r.proofUrls.isEmpty)
+                Text(
+                    r.proofRequested
+                        ? 'You asked for proof. Waiting for ${r.by}.'
+                        : 'No screenshot attached.',
+                    style: Pp.t(14)),
+              for (final url in r.proofUrls)
+                Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: GestureDetector(
+                    onTap: () => Navigator.push(context,
+                        MaterialPageRoute(builder: (_) => _ProofViewer(url: url))),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: Image.network(
+                        url,
+                        height: 200,
+                        width: double.infinity,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, _, _) => Container(
+                          height: 80,
+                          alignment: Alignment.center,
+                          color: const Color(0xFFFEF2F2),
+                          child: Text('Could not load the screenshot.',
+                              style: Pp.t(13, c: Pp.red)),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              if (r.proofUrls.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text('Tap a picture to view it full screen.',
+                      style: Pp.t(12.5, c: Pp.muted)),
+                ),
+            ],
+          ),
+        ),
       ],
     );
   }
+}
+
+class _ProofViewer extends StatelessWidget {
+  final String url;
+  const _ProofViewer({required this.url});
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        backgroundColor: Colors.black,
+        appBar: AppBar(
+            backgroundColor: Colors.black,
+            foregroundColor: Colors.white,
+            title: const Text('Proof')),
+        body: Center(
+          child: InteractiveViewer(
+            maxScale: 5,
+            child: Image.network(url,
+                errorBuilder: (_, _, _) => const Text('Could not load the screenshot.',
+                    style: TextStyle(color: Colors.white))),
+          ),
+        ),
+      );
 }
 
 // --------------------------------------------------------------- users
@@ -475,6 +614,11 @@ class AdminUsersTab extends StatelessWidget {
         return PpScreen(
           title: 'Users',
           children: [
+            if (list.isEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 30, bottom: 10),
+                child: Center(child: Text('No users yet', style: Pp.t(15, c: Pp.muted))),
+              ),
             for (final u in list)
               PpCard(
                 child: Row(
@@ -511,9 +655,31 @@ class AdminUsersTab extends StatelessWidget {
                             ' · Mentor: ${u.mentorStatus}',
                             style: Pp.t(12.5, c: Pp.muted),
                           ),
+                          if (u.mentorStatus == 'pending')
+                            Text('Approve in Approvals so students can see them.',
+                                style: Pp.t(12.5, c: Pp.blue)),
+                          if (u.warnings > 0 || u.banned)
+                            Text(
+                                u.banned
+                                    ? 'Blocked'
+                                    : '${u.warnings} warning${u.warnings == 1 ? '' : 's'}',
+                                style: Pp.t(12.5, w: FontWeight.w600, c: Pp.red)),
                         ],
                       ),
                     ),
+                    if (u.banned)
+                      TextButton(
+                        onPressed: () async {
+                          try {
+                            await AdminService().unblockUser(u.id);
+                            await AdminStore.I.loadFromFirebase();
+                            if (context.mounted) ppSnack(context, '${u.name} unblocked.');
+                          } catch (e) {
+                            if (context.mounted) ppSnack(context, 'Could not save: $e');
+                          }
+                        },
+                        child: const Text('Unblock'),
+                      ),
                     if (u.isDemo || u.role == 'admin')
                       IconButton(
                         tooltip: u.isDemo

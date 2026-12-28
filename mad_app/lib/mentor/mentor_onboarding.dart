@@ -17,7 +17,6 @@ class AddCourseScreen extends StatefulWidget {
 }
 
 class _AddCourseScreenState extends State<AddCourseScreen> {
-  final _code = TextEditingController();
   final _name = TextEditingController();
   final _teacher = TextEditingController();
   final _sem = TextEditingController();
@@ -29,7 +28,6 @@ class _AddCourseScreenState extends State<AddCourseScreen> {
 
   @override
   void dispose() {
-    _code.dispose();
     _name.dispose();
     _teacher.dispose();
     _sem.dispose();
@@ -53,8 +51,7 @@ class _AddCourseScreenState extends State<AddCourseScreen> {
 
   Future<void> _submit() async {
     if (_busy) return;
-    if (_code.text.trim().isEmpty ||
-        _name.text.trim().isEmpty ||
+    if (_name.text.trim().isEmpty ||
         _teacher.text.trim().isEmpty ||
         _sem.text.trim().isEmpty ||
         _grade.text.trim().isEmpty) {
@@ -92,7 +89,7 @@ class _AddCourseScreenState extends State<AddCourseScreen> {
         proofSize = uploaded.sizeBytes;
 
         await AuthService.instance.submitMentorApplication(
-          code: _code.text.trim().toUpperCase(),
+          code: '',
           courseName: _name.text.trim(),
           grade: _grade.text.trim().toUpperCase(),
           teacher: _teacher.text.trim(),
@@ -102,18 +99,22 @@ class _AddCourseScreenState extends State<AddCourseScreen> {
           proofFileName: proofName,
           proofMimeType: proofMime,
           proofSizeBytes: proofSize,
+          courseSemester: _sem.text.trim(),
         );
       }
 
       final store = MentorStore.I;
+      // Signed-in mentors get the course back from Firestore.
+      if (!store.live) {
       store.courses.value = [
         ...store.courses.value,
-        MCourse(_code.text.trim().toUpperCase(), _name.text.trim(),
+        MCourse('', _name.text.trim(),
             teacher: _teacher.text.trim(),
             semester: _sem.text.trim(),
             grade: _grade.text.trim().toUpperCase(),
             inReview: true),
       ];
+      }
 
       if (!mounted) return;
       if (widget.firstCourse) {
@@ -147,7 +148,6 @@ class _AddCourseScreenState extends State<AddCourseScreen> {
             style: Pp.t(14, c: Pp.muted),
           ),
         ),
-        PpField(label: 'Course code', controller: _code, hint: 'CS-201'),
         PpField(
             label: 'Course name', controller: _name, hint: 'Data Structures'),
         PpField(label: 'Teacher', controller: _teacher, hint: 'Dr. Khan'),
@@ -342,18 +342,25 @@ class NotApprovedScreen extends StatelessWidget {
               style: const TextStyle(fontWeight: FontWeight.w700)),
           TextSpan(text: '\nReason: $reason.'),
         ]),
-        PpCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const CodeChip('CS-201'),
-              const SizedBox(height: 6),
-              Text('Data Structures', style: Pp.t(19, w: FontWeight.w700, h: 1.2)),
-              const SizedBox(height: 2),
-              Text('Grade A · Submitted 12 Nov', style: Pp.t(13, c: Pp.muted)),
-            ],
+        if (!MentorStore.I.live || MentorStore.I.rejected != null)
+          PpCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                PpChip(MentorStore.I.rejected?.name ?? 'Course',
+                    kind: ChipKind.blue),
+                const SizedBox(height: 6),
+                Text(MentorStore.I.rejected?.name ?? 'Data Structures',
+                    style: Pp.t(19, w: FontWeight.w700, h: 1.2)),
+                const SizedBox(height: 2),
+                Text(
+                    MentorStore.I.rejected == null
+                        ? 'Grade A · Submitted 12 Nov'
+                        : 'Grade ${MentorStore.I.rejected!.grade} · Submitted ${MentorStore.I.rejected!.teacher}',
+                    style: Pp.t(13, c: Pp.muted)),
+              ],
+            ),
           ),
-        ),
         PpCard(
           color: Pp.info,
           child: Text(

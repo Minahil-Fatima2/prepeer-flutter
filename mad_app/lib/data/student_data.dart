@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart';
 
 import '../auth/auth_service.dart';
+import '../shared/chat_attachment.dart';
+import '../utils/university_programs.dart';
 
 enum SStatus { pending, accepted, completed, declined, cancelled, noShow }
 
@@ -54,6 +56,9 @@ class STutor {
     this.reviewList = const [],
     this.isDemo = true,
   });
+
+  /// "★ 4.9", or "New tutor" before the first review.
+  String get stars => !isDemo && reviews == 0 ? 'New tutor' : '★ $rating';
 }
 
 class SOffer {
@@ -105,7 +110,7 @@ class SFilters {
 
 class SBooking {
   final String id;
-  final STutor tutor;
+  STutor tutor;
   final SCourse course;
   String date; // "Mon, 16 Nov"
   String year;
@@ -120,6 +125,8 @@ class SBooking {
   bool timeProposed;
   String? proposedDate;
   String? proposedTime;
+  String? proposedYear;
+  String? changeReason;
   String proposedBy; // 'tutor' | 'student'
   int reschedules;
   String requested;
@@ -129,6 +136,9 @@ class SBooking {
   bool reviewed;
   List<String> tutorNotes;
   String? file;
+
+  /// Files the tutor attached to the session notes (JSON strings).
+  List<String> noteFiles = const [];
   String myNotes;
   final bool isDemo;
 
@@ -169,15 +179,38 @@ class SBooking {
 class SMsg {
   final String text;
   final bool mine;
-  const SMsg(this.text, this.mine);
+
+  /// Firestore id; null until the message has been sent.
+  final String? id;
+  final String? attachmentUrl;
+  final String? attachmentType; // 'image', 'video', or 'pdf'
+  final String? attachmentName;
+  final int? attachmentSize;
+
+  const SMsg(
+    this.text,
+    this.mine, {
+    this.id,
+    this.attachmentUrl,
+    this.attachmentType,
+    this.attachmentName,
+    this.attachmentSize,
+  });
+
+  bool get hasAttachment => attachmentUrl != null && attachmentUrl!.isNotEmpty;
 }
 
 class SThread {
-  final String tutorId, name, initials, course, session, shortSession;
+  final String tutorId, name, initials;
+  String course, session, shortSession;
   String last, time;
   int unread;
-  final bool readOnly;
+  bool readOnly;
+
+  /// True once the booked session is over (the chat itself stays open).
+  bool sessionDone = false;
   bool muted;
+  bool seenByOther = true;
   final List<SMsg> messages;
   SThread({
     required this.tutorId,
@@ -198,10 +231,13 @@ class SThread {
 class SNote {
   final String title, sub, time, group;
   bool unread;
-  SNote(this.title, this.sub, this.time, this.group, this.unread);
+  final String id;
+  SNote(this.title, this.sub, this.time, this.group, this.unread, {this.id = ''});
 }
 
-/// In-memory data for Student mode (replace with sqflite or a backend later).
+/// Data for Student mode. It starts with sample data (used by the gallery and
+/// tests). For a signed-in account [goLive] empties it and LiveSync fills it
+/// from Firestore.
 class StudentStore {
   StudentStore._();
   static final StudentStore I = StudentStore._();
@@ -214,16 +250,39 @@ class StudentStore {
   void load(AppUser u) {
     name = u.name;
     email = u.email;
-    dept = u.dept.isEmpty ? 'Computer Science' : u.dept;
+    dept = u.dept.isEmpty ? UniversityPrograms.defaultProgram : u.dept;
     semester = u.semester.isEmpty ? '4' : u.semester;
   }
 
-  static const departments = ['Computer Science', 'Software Eng.', 'Electrical', 'Business'];
+  static List<String> get departments => UniversityPrograms.all;
+
+  /// True once a real account is signed in.
+  bool live = false;
+  String get firstName => name.trim().split(' ').first;
+
+  /// Set by LiveSync to save a review.
+  void Function(SBooking booking, int stars, String text)? onReview;
+
+  /// Changes whenever the list of tutors changes.
+  final ValueNotifier<int> catalog = ValueNotifier<int>(0);
+  void touchCatalog() => catalog.value++;
+
+  /// Removes every sample record before a real account's data arrives.
+  void goLive(AppUser u) {
+    live = true;
+    load(u);
+    tutors = [];
+    bookings.value = [];
+    threads.value = [];
+    notifications.value = [];
+    blocked.value = [];
+    touchCatalog();
+  }
 
   // ---------------------------------------------------------------- data
-  final List<STutor> tutors = _seedTutors();
+  List<STutor> tutors = _seedTutors();
   late final ValueNotifier<List<SBooking>> bookings =
-  ValueNotifier<List<SBooking>>(_seedBookings(tutors));
+  ValueNotifier<List<SBooking>>(_seedBookings(_seedTutors()));
   final ValueNotifier<List<SThread>> threads =
   ValueNotifier<List<SThread>>(_seedThreads());
   final ValueNotifier<List<SNote>> notifications =
@@ -246,7 +305,7 @@ class StudentStore {
     final sem = f?.semester;
     final out = <SOffer>[];
     for (final t in tutors) {
-      if (t.name == name || blocked.value.contains(t.name)) continue;
+      if ((!live && t.name == name) || blocked.value.contains(t.name)) continue;
       if (f != null) {
         if (f.verifiedOnly && !t.verified) continue;
         if (t.rating < f.minRating) continue;
@@ -258,7 +317,7 @@ class StudentStore {
       for (final c in t.courses) {
         if (sem != null && c.semester != '$sem') continue;
         if (query.isNotEmpty &&
-            !'${c.code} ${c.name} ${c.teacher} ${t.name}'.toLowerCase().contains(query)) {
+            !'${c.name} ${c.teacher} ${t.name}'.toLowerCase().contains(query)) {
           continue;
         }
         out.add(SOffer(t, c));
@@ -271,11 +330,14 @@ class StudentStore {
   List<SCourseInfo> get popularCourses {
     final m = <String, List<SOffer>>{};
     for (final o in search('')) {
-      m.putIfAbsent(o.course.code, () => []).add(o);
+      m.putIfAbsent(o.course.name, () => []).add(o);
     }
     final list = m.entries.map((e) {
       final os = e.value;
-      final avg = os.fold<double>(0, (s, o) => s + o.tutor.rating) / os.length;
+      final rated = os.where((o) => o.tutor.isDemo || o.tutor.reviews > 0).toList();
+      final avg = rated.isEmpty
+          ? 0.0
+          : rated.fold<double>(0, (s, o) => s + o.tutor.rating) / rated.length;
       return SCourseInfo(e.key, os.first.course.name, os.first.course.teacher,
           double.parse(avg.toStringAsFixed(1)), os.length);
     }).toList();
@@ -285,7 +347,7 @@ class StudentStore {
 
   List<STutor> get topTutors {
     final list = tutors
-        .where((t) => t.name != name && !blocked.value.contains(t.name))
+        .where((t) => (live || t.name != name) && !blocked.value.contains(t.name))
         .toList()
       ..sort((a, b) => b.rating.compareTo(a.rating));
     return list.take(3).toList();
@@ -347,6 +409,7 @@ class StudentStore {
       note: note,
       status: SStatus.pending,
       requested: dayLabel(DateTime.now()),
+      isDemo: !live,
     );
     bookings.value = [b, ...bookings.value];
     return b;
@@ -361,19 +424,26 @@ class StudentStore {
   }
 
   /// Student proposes a new time. Max 2 changes per booking.
-  bool proposeChange(SBooking b, String date, String time) {
+  bool proposeChange(SBooking b, String date, String time, [String? year]) {
     if (b.reschedules >= 2) return false;
     b.reschedules++;
     b.timeProposed = true;
     b.proposedBy = 'student';
     b.proposedDate = date;
+    b.proposedYear = year;
     b.proposedTime = time;
     touchBookings();
     return true;
   }
 
   void acceptChange(SBooking b) {
-    final d = b.proposedDate, t = b.proposedTime;
+    final d = b.proposedDate, t = b.proposedTime, y = b.proposedYear;
+    // Agreeing to the tutor's new time also confirms a pending request.
+    if (live && b.status == SStatus.pending && b.proposedBy == 'tutor') {
+      b.status = SStatus.accepted;
+      b.acceptedOn = dayLabel(DateTime.now());
+    }
+    if (y != null) b.year = y;
     if (d != null) b.date = d;
     if (t != null) {
       b.time = t;
@@ -381,6 +451,7 @@ class StudentStore {
     }
     b.timeProposed = false;
     b.proposedDate = null;
+    b.proposedYear = null;
     b.proposedTime = null;
     touchBookings();
   }
@@ -388,6 +459,7 @@ class StudentStore {
   void declineChange(SBooking b) {
     b.timeProposed = false;
     b.proposedDate = null;
+    b.proposedYear = null;
     b.proposedTime = null;
     touchBookings();
   }
@@ -402,16 +474,25 @@ class StudentStore {
     touchBookings();
   }
 
-  void review(SBooking b) {
+  void review(SBooking b, [int stars = 5, String text = '']) {
     b.reviewed = true;
+    onReview?.call(b, stars, text);
     touchBookings();
   }
 
   // --------------------------------------------------------------- chats
-  void send(SThread t, String text) {
-    if (t.readOnly || text.trim().isEmpty) return;
-    t.messages.add(SMsg(text.trim(), true));
-    t.last = text.trim();
+  void send(SThread t, String text, {ChatAttachment? attachment}) {
+    final trimmed = text.trim();
+    if (t.readOnly || (trimmed.isEmpty && attachment == null)) return;
+    t.messages.add(SMsg(
+      trimmed,
+      true,
+      attachmentUrl: attachment?.url,
+      attachmentType: attachment?.type,
+      attachmentName: attachment?.name,
+      attachmentSize: attachment?.sizeBytes,
+    ));
+    t.last = trimmed.isNotEmpty ? trimmed : attachment!.previewLabel;
     t.time = 'Now';
     touchThreads();
   }

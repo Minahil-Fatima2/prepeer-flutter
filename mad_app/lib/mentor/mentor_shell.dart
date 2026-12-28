@@ -1,12 +1,16 @@
 import 'package:flutter/material.dart';
 
 import '../auth/auth_service.dart';
+import '../services/notification_router.dart';
 import '../ui/pp.dart';
 import 'mentor_bookings.dart';
 import 'mentor_chat.dart';
 import 'mentor_dashboard.dart';
 import 'mentor_data.dart';
 import 'mentor_profile.dart';
+
+/// Selected tab of the mentor shell (also driven by notification taps).
+final ValueNotifier<int> mentorTab = ValueNotifier<int>(0);
 
 /// Mentor mode: Dashboard, Bookings, Chats, Profile.
 class MentorShell extends StatefulWidget {
@@ -22,12 +26,25 @@ class MentorShell extends StatefulWidget {
 }
 
 class _MentorShellState extends State<MentorShell> {
-  late int _tab = widget.initialTab;
+  int get _tab => mentorTab.value;
+
+  void _onTab() => setState(() {});
 
   @override
   void initState() {
     super.initState();
-    if (widget.user != null) MentorStore.I.name = widget.user!.name;
+    mentorTab.value = widget.initialTab;
+    mentorTab.addListener(_onTab);
+    NotificationRouter.mentorUp = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) => NotificationRouter.apply());
+    if (widget.user != null && !MentorStore.I.live) MentorStore.I.name = widget.user!.name;
+  }
+
+  @override
+  void dispose() {
+    mentorTab.removeListener(_onTab);
+    NotificationRouter.mentorUp = false;
+    super.dispose();
   }
 
   @override
@@ -56,7 +73,7 @@ class _MentorShellState extends State<MentorShell> {
                 items: const ['Dashboard', 'Bookings', 'Chats', 'Profile'],
                 active: _tab,
                 dotOn: unread && widget.showDot ? 'Chats' : null,
-                onTap: (i) => setState(() => _tab = i),
+                onTap: (i) => mentorTab.value = i,
               ),
             ],
           ),
